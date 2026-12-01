@@ -1,0 +1,124 @@
+# 海上风电场运维智能体（Offshore Wind O&M Agent）
+
+按《海上风电场运维智能体 技术设计方案 V2.0》实现的可运行系统：
+**知识图谱（可信底座） + DeepSeek 大模型（理解与生成） + 总控/专业多 Agent（规划、工具调用、闭环执行）**，数据库为 **PostgreSQL**。
+
+## 快速开始
+
+前置：Python 3.10+，本机 PostgreSQL（默认 `localhost:5432`，用户 `postgres`），`config.env` 中已配置 `DEEPSEEK_API_KEY`。
+
+```bash
+cd code
+pip install -r requirements.txt
+python3 manage.py check        # 检查 PostgreSQL 与 DeepSeek 连通
+python3 manage.py restock      # 演示复位（可选）：恢复备件库存、停止故障、取消未结工单
+python3 manage.py serve        # 首次启动自动建库(windom_agent)/建表/写入初始化数据，然后监听 :8000
+```
+
+浏览器打开 <http://localhost:8000>（API 文档：`/docs`）。演示账号密码均为 `windom123`：
+
+| 账号 | 角色 | 说明 |
+| --- | --- | --- |
+| operator1 | 值班运维 | 问答/诊断，可见两个风场 |
+| operator2 | 值班运维 | 仅二号场（演示 ABAC 风场隔离） |
+| engineer1 | 检修工程师 | 执行/关闭工单 |
+| approver1 / approver2 | 授权审批人 | L2/L3 审批（L3 须两人双签+作业票）、故障注入、模型迭代 |
+| kadmin1 / expert1 | 知识管理员 / 领域专家 | 知识审核（涉及安全/新故障模式须专家） |
+| admin | 管理员 | 全部 |
+
+> 配置：`config.env` 读取 `DEEPSEEK_API_KEY`、`PGHOST/PGPORT/PGUSER/PGPASSWORD`。业务库名默认 `windom_agent`（可用 `WINDOM_PGDATABASE` 覆盖），**不会触碰** `PGDATABASE` 指向的其他项目库。
+
+## 演示
+
+完整的分角色演示手册见 **[DEMO.md](DEMO.md)**（约 25 分钟，覆盖 operator / engineer / approver 双人 / 知识管理员 / 领域专家 / admin 共 8 个账号，并含自动化自检 `tests/demo_walkthrough.py`）。
+
+## 目录
+
+```
+code/
+├── manage.py                  # 管理入口: initdb/seed/serve/check/inject/restock/reset
+├── DEMO.md                    # 分角色演示手册
+├── config.env                 # 密钥与数据库配置
+├── windom/
+│   ├── config.py db.py schema.sql   # 配置 / PostgreSQL 访问层 / 数据模型
+│   ├── ontology.py seed*.py         # 本体与故障因果知识 / 初始化数据
+│   ├── llm.py                       # DeepSeek(OpenAI 兼容) 封装: JSON 重试、流式、token 计量
+│   ├── security.py                  # RBAC+ABAC、JWT、输入/输出护栏、风险分级、哈希链审计(WORM)
+│   ├── services/                    # 图谱/文档检索/时序双库/规则/诊断/能效/资源/工单/知识工程/改进/报表
+│   ├── tools/                       # 工具注册中心(MCP 风格): Schema 校验、最小权限、配额、熔断、审计
+│   ├── agents/                      # 总控 Agent + 7 个专业 Agent（六层内部结构）
+│   ├── edge/                        # 边缘节点(72h 缓存/断链续传/校验和幂等) + SCADA 仿真器
+│   ├── jobs.py                      # 后台作业（Temporal 的单机等价实现）
+│   └── api/app.py                   # FastAPI: REST + SSE + WebSocket
+├── web/                             # 单页前端（无需构建）
+└── tests/                           # 单元 / API 端到端 / 前端冒烟
+```
+
+## 设计要点与落地对应
+
+| 文档要求 | 实现 |
+| --- | --- |
+| 知识图谱：时态、版本、溯源、约束校验 | PostgreSQL `kg_entities/kg_relations`（`valid_from/valid_to/source/version/confidence/status`），递归多跳查询；部件更换保留履历；规程新版本使旧引用失效；**写入时按 `ontology.RELATION_SPEC` 校验关系起点/终点类型**（`kg.OntologyViolation`，`kg.conflict_rate()` 给出刚性约束冲突率） |
+| LLM 抽取 + 5 层校验 | `services/knowledge_eng.py`：Schema → 术语归一化 → 图谱约束 → 台账/工单交叉验证 → 专家审核；LLM 输出不直接入图 |
+| 总控 + 专业 Agent | `agents/orchestrator.py`；工具白名单见 `tools/defs.py`（总控无任何业务工具） |
+| 状态机 / Checkpoint / HITL | `agent_tasks` 状态流转、`agent_checkpoints`、`WaitingApproval`；暂停/终止/恢复/回滚 |
+| 风险分级 L0–L4 | `security.classify_task_risk`；L3 仅提示，工单需作业票 + 两名不同审批人；L4 低置信转人工 |
+| 多级预警、紧急工单、30min 响应 | `services/rules.py`、`workorders.py`；≥二级自动紧急工单，响应时长计入 KPI，超时升级通知 |
+| 实时/历史双时序库、边缘 72h 缓存 | `ts_realtime`/`ts_history` + 归档作业；`edge/node.py` 断链缓存、优先级补传、校验和幂等 |
+| GraphRAG 混合检索 | 向量(哈希嵌入) + BM25 → RRF → 重排，默认只取 `status=active` 规程 |
+| 持续改进闭环 | `services/improve.py`：反馈收集 → RCA → 参数校准 → 黄金集门禁（≥85%）→ 灰度/全量，≤30 天周期 |
+| 审计与追溯 | `audit_log` 哈希链 + 触发器禁止 UPDATE/DELETE；`/audit/verify` 校验 |
+| 规范指标达标表 | `/api/v1/kpi/compliance` 与「报表中心」 |
+
+## 与设计文档的差异（诚实说明）
+
+以下按文档选型需外部基础设施，本实现用可直接运行的等价方案替代，接口已隔离，可平滑替换：
+
+- **图数据库 Neo4j / 向量库 Milvus / 时序库 TDengine / ES / Kafka / MinIO / Redis**：统一用 PostgreSQL 实现（图用关系表+递归查询；向量用哈希 n-gram 嵌入；时序用双表；对象存储仅记录元数据）。
+- **bge-m3 / bge-reranker、vLLM 私有化 Qwen**：按要求使用 DeepSeek 云端 API；嵌入替换点为 `services/embedding.py::embed`。
+- **LangGraph / Temporal / MCP / A2A / Keycloak / OPA / Vault**：用自研的等价最小实现（状态机+Checkpoint、`jobs.py` 调度、工具注册中心、JWT+RBAC/ABAC）。
+- **SCADA、EAM、AIS、气象**：由仿真器与种子数据提供；真实对接时替换 `edge/` 与 `seed.refresh_weather`。
+- 场站网络、IP65、等保三级等属场站建设范畴，仅在达标表中标注。
+
+## 本体扩充（依据 `docs/本体应用.md` 第 6 节）
+
+已落地（轻量版，不引入 RDF/SHACL 技术栈）：
+
+- **6.1 约束声明化**：`ontology.RELATION_SPEC` 为每种关系声明起点类型与终点类型；`kg.add_relation/bulk_relations` 写入前调用 `check_relation` 校验，违规抛 `OntologyViolation`。同时修正了手册与实现的漂移（`handles/adopted/root_cause/result/on_component` 允许从 `Case` 或 `WorkOrder` 出发，`has_fault` 允许从 `ComponentClass` 出发）。`RELATION_TYPES` 保留为兼容视图。
+- **6.4 硬规则可解释**：`ontology.safety_violations(needs, wave, wind, visibility_km)` 返回每条违反的限值规则编号与原因（如 CQ-03：浪高 1.8 米时登塔作业被拒及依据）。
+- 单元测试：`test_ontology_relation_constraints`、`test_safety_rules_cq03`。
+
+- **6.2 能力问句清单**：`windom/cq.py` 登记 CQ-01 至 CQ-04（可能原因及规程依据、部件更换履历、浪高限值、资质与证书到期），`cq.run_all()` 给出 CQ 覆盖率；`tests/test_cq.py` 把每条 CQ 写成回归用例，并要求覆盖率为 100%。
+- **6.3 三个设计模式**：
+  - 部分—整体：`kg.descendants()` 沿可传递的 `contains` 递归查询，可按类型过滤，也可只保留带未关闭告警的实体。
+  - 事件—时间：`kg.sync_events()` 把告警和工单写成带发生时刻的 `Event`，`kg.timeline()` 返回资产时间线。
+  - 角色—参与者：`kg.sync_people()` 把人员拆成 `Person`、`Role`、`Qualification`，`holds_qual` 的 `valid_to` 即证书到期日；`kg.qualified_people()`、`kg.who_can_perform()` 回答 CQ-04。
+  - `seed_all` 初始化时同步一次，后台作业 `kg_sync` 每 5 分钟增量同步（幂等）。
+- **规程引用修复**：`kg.rebuild_doc_citations()` 按本体声明和当前有效文档版本重建措施到规程的 `cites` 边，`manage.py restock` 复位时自动调用。
+
+- **6.5 工具参数标注本体类型与本体路由**：`tools/defs.py` 的 `FaultKey` 把 `fault_key` 标注为本体概念 Fault（JSON Schema 带 `x-ontology-type` 与取值列表，校验层拒绝非标准键），用于 `kg_query`、`workorder_search`、`ts_diagnose`、`workorder_create_draft`。`nlu.ontology_route()` 先识别问题涉及的本体概念，再给出子图和候选工具，结果写入感知结果的 `ontology` 字段；目前只做记录和提示，尚未据此限制工具调用。
+- **6.6 对齐、血缘、版本、freq 折算进先验**：
+  - freq 折算：`kg.smooth_priors()` 按 `prior = (50 × 初始先验 + freq) / (50 + 总频次)` 平滑折算，保留 `prior_base`，诊断模型无需改动即用上新先验；无频次时保持初始先验。
+  - 对齐：`services/ontology_gov.py` 与表 `ontology_mappings`，用 SKOS 匹配类型记录外部点位、设备编码到本体的映射；`resolve` 默认只认 exactMatch，closeMatch 等不强行等同；`unmapped` 列出缺口。
+  - 血缘：`export_prov()` 把来源、抽取模型、审核人映射为 PROV-O（JSON-LD）。
+  - 版本：表 `ontology_versions`，生命周期为 草稿、评审、生效、废弃，评审人不能是提案人；`drift()` 比对 `ontology.py` 当前内容与生效版本快照。
+  - 说明：`seed_default_mappings()` 目前需手动调用，尚未接入初始化；本体版本流程还没有 API 入口。
+
+尚未实现（建议后续）：为对齐映射、本体版本提供 API 与前端入口；让本体路由真正约束工具选择。
+
+## 测试
+
+```bash
+python3 -m pytest tests/test_unit.py -q                 # 35 项单元测试（含 WORM、边缘缓存、护栏、贝叶斯排序、本体约束）
+python3 -m pytest tests/test_cq.py tests/test_patterns.py -q   # 10 项：CQ 回归与覆盖率、三个设计模式
+python3 -m pytest tests/test_tools_route.py tests/test_governance.py -q   # 11 项：工具参数本体类型与路由、freq 先验/对齐/血缘/版本
+python3 manage.py serve &                               # 另开终端
+python3 -m pytest tests/test_e2e_api.py -q              # 19 项端到端（真实 PostgreSQL + DeepSeek）
+node tests/frontend_smoke.js                            # 前端全部视图冒烟
+```
+
+## 注意事项
+
+- Agent **没有任何向 SCADA 写控制指令的工具**；停机/降负荷/改参数等 L3 操作只给提示。
+- `reset` 命令会清空 `windom_agent` 库，仅用于开发。
+- 生产使用前请修改 `WINDOM_JWT_SECRET` 与演示账号密码（`WINDOM_DEMO_PASSWORD`），并将 `config.env` 移出版本库。

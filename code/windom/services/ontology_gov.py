@@ -1,0 +1,161 @@
+'''本体对齐、血缘与版本治理（docs/本体应用.md 6.6）。
+
+- 对齐：外部点位名/设备编码 -> 本体概念，用 SKOS 匹配类型表达；不真正等价的只记 closeMatch 等，不强行等同。
+- 血缘：把关系上的来源/抽取模型/审核人字段映射为 PROV-O 词汇导出。
+- 版本：ontology.py 变更走 草稿->评审->生效->废弃，评审人不能是提案人。
+'''
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+from typing import Optional
+
+from .. import db, ontology as ont
+from ..db import J
+from . import kg
+
+MATCH_KINDS = ('exactMatch', 'closeMatch', 'broadMatch', 'narrowMatch')
+UTC = dt.timezone.utc
+
+
+# ------------------------------------------------------------------ 对齐
+def _target_exists(onto_type: str, onto_key: str) -> bool:
+    if onto_type == 'SensorType':
+        return onto_key in ont.SENSOR_NAME
+    if onto_type not in ont.ENTITY_TYPES:
+        return False
+    return kg.get_entity(onto_type, onto_key) is not None
+
+
+def add_mapping(ext_system: str, ext_code: str, onto_type: str, onto_key: str, match_kind: str = 'exactMatch',
+                note: Optional[str] = None) -> int:
+    if match_kind not in MATCH_KINDS:
+        raise ValueError(f'匹配类型须为 {MATCH_KINDS}')
+    if not _target_exists(onto_type, onto_key):
+        raise ValueError(f'本体中不存在 {onto_type}:{onto_key}')
+    ex = db.q1('SELECT id FROM ontology_mappings WHERE ext_system=%s AND ext_code=%s AND onto_key=%s', (ext_system, ext_code, onto_key))
+    if ex:
+        db.x('UPDATE ontology_mappings SET match_kind=%s, note=%s, onto_type=%s WHERE id=%s', (match_kind, note, onto_type, ex['id']))
+        return ex['id']
+    return db.insert('ontology_mappings', {'ext_system': ext_system, 'ext_code': ext_code, 'onto_type': onto_type,
+                                           'onto_key': onto_key, 'match_kind': match_kind, 'note': note}, returning='id')['id']
+
+
+def resolve(ext_system: str, ext_code: str, exact_only: bool = True) -> list[dict]:
+    rows = db.q('SELECT * FROM ontology_mappings WHERE ext_system=%s AND ext_code=%s ORDER BY id', (ext_system, ext_code))
+    return [r for r in rows if r['match_kind'] == 'exactMatch'] if exact_only else rows
+
+
+def unmapped(ext_system: str, codes: list[str]) -> list[str]:
+    '''没有精确映射的外部编码（接入 SCADA/EAM 前的缺口清单）。'''
+    return [c for c in codes if not resolve(ext_system, c)]
+
+
+def seed_default_mappings() -> dict:
+    n = 0
+    for s in ont.SENSORS:
+        add_mapping('SCADA', 'SCADA.' + s[0].upper(), 'SensorType', s[0])
+        n += 1
+    add_mapping('SCADA', 'SCADA.GB_BEARING_TEMP', 'SensorType', 'gearbox_oil_temp', 'closeMatch', '测点为齿轮箱轴承温度，与油温相关但不等价')
+    for t in db.q("SELECT key FROM kg_entities WHERE type='Turbine' AND status<>'deprecated' ORDER BY key"):
+        add_mapping('EAM', 'EAM-' + t['key'].replace('-', ''), 'Turbine', t['key'])
+        n += 1
+    return {'mappings': n + 1}
+
+
+# ------------------------------------------------------------------ 血缘 (PROV-O)
+PROV_CONTEXT = {'prov': 'http://www.w3.org/ns/prov#', 'wind': 'urn:windom:ontology#'}
+
+
+def prov_of_relation(rel_id: int) -> Optional[dict]:
+    r = db.q1('''SELECT r.*, s.type st, s.key sk, d.type dtp, d.key dk FROM kg_relations r
+                 JOIN kg_entities s ON s.id=r.src JOIN kg_entities d ON d.id=r.dst WHERE r.id=%s''', (rel_id,))
+    if not r:
+        return None
+    node = {'@id': f'wind:rel/{r["id"]}', '@type': 'prov:Entity', 'wind:statement': f'{r["st"]}:{r["sk"]} -{r["rel"]}-> {r["dtp"]}:{r["dk"]}',
+            'prov:generatedAtTime': r['valid_from'].isoformat() if r['valid_from'] else None,
+            'prov:invalidatedAtTime': r['valid_to'].isoformat() if r['valid_to'] else None,
+            'wind:confidence': r['confidence'], 'wind:version': r['version']}
+    if r['source_id']:
+        node['prov:wasDerivedFrom'] = {'@id': f'wind:source/{r["source_type"]}/{r["source_id"]}', 'wind:locator': r['source_locator']}
+    if r['extract_model']:
+        node['prov:wasGeneratedBy'] = {'@type': 'prov:Activity', 'prov:wasAssociatedWith': {'@id': f'wind:agent/{r["extract_model"]}', '@type': 'prov:SoftwareAgent'}}
+    if r['reviewer']:
+        node['prov:wasAttributedTo'] = {'@id': f'wind:agent/{r["reviewer"]}', '@type': 'prov:Agent'}
+    return node
+
+
+def export_prov(limit: int = 200, source_type: Optional[str] = None) -> dict:
+    rows = db.q('SELECT id FROM kg_relations WHERE (%s::text IS NULL OR source_type=%s) ORDER BY id DESC LIMIT %s', (source_type, source_type, limit))
+    return {'@context': PROV_CONTEXT, '@graph': [prov_of_relation(r['id']) for r in rows]}
+
+
+# ------------------------------------------------------------------ 版本生命周期
+_ALLOWED = {'draft': {'in_review'}, 'in_review': {'effective', 'draft'}, 'effective': {'deprecated'}}
+
+
+def content_hash() -> str:
+    payload = {'entities': sorted(ont.ENTITY_TYPES),
+               'relations': {k: [v[0], sorted(v[1]), sorted(v[2])] for k, v in sorted(ont.RELATION_SPEC.items())}}
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def _get(version: str) -> dict:
+    r = db.q1('SELECT * FROM ontology_versions WHERE version=%s', (version,))
+    if not r:
+        raise ValueError(f'本体版本不存在: {version}')
+    return r
+
+
+def _check(row: dict, to: str) -> None:
+    if to not in _ALLOWED.get(row['status'], set()):
+        raise ValueError(f'本体版本 {row["version"]} 不能从 {row["status"]} 转为 {to}')
+
+
+def propose(version: str, author: str, changes: list[str]) -> dict:
+    return db.insert('ontology_versions', {'version': version, 'author': author, 'changes': J(changes), 'snapshot_hash': content_hash()})
+
+
+def submit_review(version: str) -> dict:
+    r = _get(version)
+    _check(r, 'in_review')
+    db.x("UPDATE ontology_versions SET status='in_review', snapshot_hash=%s WHERE id=%s", (content_hash(), r['id']))
+    return _get(version)
+
+
+def approve(version: str, reviewer: str) -> dict:
+    r = _get(version)
+    _check(r, 'effective')
+    if reviewer == r['author']:
+        raise PermissionError('评审人不能是提案人')
+    with db.tx():
+        db.x("UPDATE ontology_versions SET status='deprecated', deprecated_at=now() WHERE status='effective'")
+        db.x("UPDATE ontology_versions SET status='effective', reviewer=%s, effective_at=now() WHERE id=%s", (reviewer, r['id']))
+    return _get(version)
+
+
+def reject(version: str, reviewer: str, reason: str) -> dict:
+    r = _get(version)
+    _check(r, 'draft')
+    db.x("UPDATE ontology_versions SET status='draft', reviewer=%s, note=%s WHERE id=%s", (reviewer, reason, r['id']))
+    return _get(version)
+
+
+def deprecate(version: str) -> dict:
+    r = _get(version)
+    _check(r, 'deprecated')
+    db.x("UPDATE ontology_versions SET status='deprecated', deprecated_at=now() WHERE id=%s", (r['id'],))
+    return _get(version)
+
+
+def current() -> Optional[dict]:
+    return db.q1("SELECT * FROM ontology_versions WHERE status='effective' ORDER BY effective_at DESC LIMIT 1")
+
+
+def drift() -> dict:
+    '''ontology.py 当前内容与生效版本快照比对：不一致说明有未经评审的本体变更。'''
+    cur = current()
+    now_hash = content_hash()
+    return {'current': cur['version'] if cur else None, 'snapshot_hash': cur['snapshot_hash'] if cur else None,
+            'content_hash': now_hash, 'drift': bool(cur) and cur['snapshot_hash'] != now_hash}

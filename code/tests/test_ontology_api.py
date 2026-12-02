@@ -118,3 +118,37 @@ def test_tools_and_route(op, op2):
     assert {"Fault", "Qualification", "Env"} <= set(r["ontology"]["concepts"])
     assert C.post(P + "/route", headers=op2, json={"text": "分析 WT-023 齿轮箱"}).status_code == 403
     assert C.post(P + "/route", headers=op, json={"text": ""}).status_code == 422
+
+
+def test_rdf_endpoints(op):
+    pytest.importorskip("pyshacl")
+    assert C.get(P + "/rdf/status").status_code == 401
+    assert C.get(P + "/rdf/status", headers=op).json()["ok"] is True
+    ov = C.get(P + "/rdf/overview", headers=op).json()
+    assert ov["triples"] > 0 and ov["validation"]["conforms"] is True
+    sh = C.get(P + "/rdf/shapes", headers=op).json()
+    assert len(sh["shapes"]) >= 9 and {x["case"] for x in sh["perturbations"]} >= {"prior", "cites", "wrong_range"}
+    sp = C.get(P + "/rdf/sample", headers=op).json()
+    assert sp["bad_sample"]["count"] == 8 and "wind:prior" in sp["sample_turtle"]
+    r = C.post(P + "/rdf/perturb", headers=op, json={"case": "prior"}).json()
+    assert r["conforms"] is False and r["count"] == 1
+    assert C.post(P + "/rdf/perturb", headers=op, json={"case": "nope"}).status_code == 400
+    v = C.post(P + "/rdf/validate", headers=op, json={"text": sp["sample_turtle"]}).json()
+    assert v["conforms"] is False and v["count"] == 3
+    assert C.post(P + "/rdf/validate", headers=op, json={"text": "乱写"}).status_code == 400
+    assert C.post(P + "/rdf/validate", headers=op, json={"text": " "}).status_code == 400
+    assert C.post(P + "/rdf/validate", headers=op, json={"text": "x" * 20001}).status_code == 422
+    e = C.get(P + "/rdf/export?what=shapes&fmt=turtle", headers=op).json()
+    assert "sh:NodeShape" in e["text"] and e["truncated"] is False
+    assert C.get(P + "/rdf/export?what=x", headers=op).status_code == 400
+
+
+def test_rdf_degrades_when_dependency_missing(op, monkeypatch):
+    """依赖不可用时：状态接口返回 ok=false，其余接口 503 并带安装说明，而不是 500。"""
+    import windom.rdf as rdf_mod
+    monkeypatch.setattr(rdf_mod, "available", lambda: {"rdflib": None, "pyshacl": None, "ok": False})
+    assert C.get(P + "/rdf/status", headers=op).json()["ok"] is False
+    r = C.get(P + "/rdf/overview", headers=op)
+    assert r.status_code == 503
+    assert "RDF/SHACL 依赖不可用" in r.json()["detail"]
+    assert C.get(P + "/summary", headers=op).status_code == 200  # 其它本体接口不受影响

@@ -199,7 +199,7 @@
 
 ## 第八幕：本体能力 —— 约束、能力问句、资质与事件（约 5 分钟）
 
-任意账号登录后，左侧导航点「🧬 本体能力」。页面顶部是四张概览卡片（实体类型、关系类型数量、能力问句数、带本体类型的工具数、本体版本），下面是七个标签页。**建议用 `approver1`**，这样第 5、6 步里需要审批权限的按钮才可用。
+任意账号登录后，左侧导航点「🧬 本体能力」。页面顶部是四张概览卡片（实体类型、关系类型数量、能力问句数、带本体类型的工具数、本体版本），下面是八个标签页。**建议用 `approver1`**，这样第 5、6 步里需要审批权限的按钮才可用。
 
 **1. 能力问句**（标签「能力问句」）
 - 应看到：覆盖率 `100.0%`，答得上 `4/4`；四条问题逐条列出，每条标「答得上」并给出依据，例如“4 个原因，均带规程依据”“旧齿轮箱履历 1 条，现役 ['WT-023-GB']”“浪高 1.8m 超过 climb 作业限值 1.5m”。
@@ -239,20 +239,27 @@
 - 应看到：识别出故障、部件类型、资产、症状、资质、海况六类概念，并列出对应子图和候选工具。
 - 说明：填错的故障键在校验层直接拒绝。本体路由目前只记录并给出建议，不限制 Agent 实际能调用的工具。
 
-**不开页面时的命令行方式**：上述每一项在 `code` 目录下也能用 Python 直接调用，例如 `python3 -c "from windom import cq; print(cq.run_all()['coverage'])"`；对应接口在 `/api/v1/ontology/*`，可在 `/docs` 里的 `ontology` 分组查看。
+**8. RDF / SHACL（示范）**（标签「RDF / SHACL（示范）」，约 2 分钟，仅供示范）
 
-**附：RDF / SHACL 示范（约 2 分钟，命令行，仅供示范）**
+对照第 2 步“类型约束”那套 Python 校验，这里用标准的 RDF + SHACL 技术栈做同样的事。依赖未安装时，页面只显示安装提示（`pip install rdflib pyshacl 'pyparsing>=3.1'` 后重启服务），其它标签页不受影响。
+- 顶部四张卡片：知识层三元组数量、导出的类、SHACL 形状数量（手写与自动生成各几个）、**真实图谱校验**。应看到绿色「符合」。
+- 左侧「SHACL 形状：校验了什么」：每个形状标明来源——「手写」是业务约束（每个故障至少一个原因、先验在 (0,1]、措施必须引用规程、规程必须有版本号等），「自动生成」由第 2 步那份关系声明自动导出（起点、终点类型）。
+- 右侧「动一下数据，看 SHACL 能不能发现」：依次点
+  - 「先验超出范围」：把“冷却器堵塞/积尘”的先验改成 2.5 → 1 条违规，提示“先验概率须在 (0, 1] 之间”；
+  - 「措施没有规程依据」：删掉“清理冷却器滤网”引用的规程 → 提示“每个措施至少要引用一份规程”；
+  - 「关系终点类型错误」：让可能原因指向一个措施 → 2 条违规，说明终点类型须为 Cause；
+  - 「一段故意写错的数据」：一次检出 8 种问题。
+  这些改动都在真实图谱的内存副本上进行，**不写库**，点完再看顶部仍是「符合」。
+- 左下「校验你自己的 Turtle」：已填入一段示例（先验 1.7 的原因、没有原因的故障），点「校验」应看到 3 条违规。可以改动文本再校验；写成非法 Turtle 会提示解析失败，留空会提示先输入数据。「恢复示例」还原。
+- 右下「导出」：选「SHACL 形状」「Turtle」点「导出」，可以和 `docs/本体应用.md` 6.1 里的 `FaultShape` 示意对照；也可导出本体词汇或图谱实例，格式可选 Turtle 或 JSON-LD。
+- 说明：这是示范，没有接入写入流程。运行时拦截仍由第 2 步那套 Python 校验负责；SHACL 擅长离线、批量核查整张图，并能表达数量下限、数值范围、必填属性。
 
-对照“类型约束”标签页里那套 Python 校验，用标准的 SHACL 技术栈做同样的事。先确认已安装依赖：`pip install rdflib pyshacl 'pyparsing>=3.1'`。
+**不开页面时的命令行方式**：上述每一项在 `code` 目录下也能用 Python 直接调用，例如 `python3 -c "from windom import cq; print(cq.run_all()['coverage'])"`；对应接口在 `/api/v1/ontology/*`，可在 `/docs` 里的 `ontology` 分组查看。RDF / SHACL 示范也有命令行：
 ```bash
-python3 manage.py rdf validate            # 1. 校验真实图谱
-python3 manage.py rdf validate --sample   # 2. 校验一段故意写错的数据
-python3 manage.py rdf export shapes       # 3. 看 SHACL 形状本身
+python3 manage.py rdf validate            # 校验真实图谱
+python3 manage.py rdf validate --sample   # 校验一段故意写错的数据
+python3 manage.py rdf export shapes       # 导出 SHACL 形状
 ```
-- 第 1 条应看到：`真实图谱 conforms=True 违规 0 条`。
-- 第 2 条应看到：`conforms=False 违规 8 条`，逐条指出——故障没有可能原因、原因没有措施、先验 1.7 超出 (0,1]、频次为负、措施没有规程依据、规程没有版本号、“可能原因”指向了措施（终点类型错）。这段数据只在内存里构造，不写库。
-- 第 3 条输出 Turtle 格式的形状，可以和 `docs/本体应用.md` 6.1 里的 `FaultShape` 示意对照。
-- 说明：这是示范，没有接入写入流程。运行时拦截仍由「类型约束」那套 Python 校验负责；SHACL 擅长离线、批量核查整张图，并能表达数量下限、数值范围、必填属性。
 
 ---
 
@@ -277,7 +284,7 @@ python3 tests/demo_walkthrough.py
 
 ```bash
 python3 -m pytest tests/test_cq.py tests/test_patterns.py tests/test_tools_route.py tests/test_governance.py tests/test_ontology_api.py tests/test_rdf.py -q
-node tests/frontend_smoke.js          # 逐个渲染所有页面，包括「本体能力」的 7 个标签页
+node tests/frontend_smoke.js          # 逐个渲染所有页面，包括「本体能力」的 8 个标签页
 ```
 
 ## 演示结束后的清理

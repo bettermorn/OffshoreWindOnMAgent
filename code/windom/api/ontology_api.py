@@ -233,3 +233,70 @@ def route(req: RouteReq, p: security.Principal = Depends(current)):
     intent = nlu.classify_intent(req.text, bool(assets), use_llm=False)
     return J({"intent": intent["intent"], "assets": assets, "missing_assets": missing,
               "ontology": nlu.ontology_route(req.text, assets, comp, fault)})
+
+
+# ------------------------------------------------------------------ 8 RDF / SHACL 示范（仅供示范；全部在内存中完成，不写库）
+def _rdf():
+    """惰性导入 windom.rdf；rdflib/pyshacl 未安装或版本冲突时返回 503 和说明，而不是 500。"""
+    try:
+        from .. import rdf
+    except Exception as e:
+        raise HTTPException(503, "RDF/SHACL 示范需要 rdflib、pyshacl 和 pyparsing>=3.1："
+                                 f"pip install rdflib pyshacl 'pyparsing>=3.1'（{type(e).__name__}）")
+    st = rdf.available()
+    if not st["ok"]:
+        raise HTTPException(503, f"RDF/SHACL 依赖不可用：{st}")
+    return rdf
+
+
+@router.get("/rdf/status")
+def rdf_status(p: security.Principal = Depends(current)):
+    try:
+        from .. import rdf
+        return J(rdf.available())
+    except Exception:
+        return J({"rdflib": None, "pyshacl": None, "ok": False})
+
+
+@router.get("/rdf/overview")
+def rdf_overview(p: security.Principal = Depends(current)):
+    return J(_rdf().overview())
+
+
+@router.get("/rdf/shapes")
+def rdf_shapes(p: security.Principal = Depends(current)):
+    r = _rdf()
+    return J({"shapes": r.shape_list(), "perturbations": [{"case": k, "title": v[0]} for k, v in r.PERTURBATIONS.items()]})
+
+
+@router.get("/rdf/sample")
+def rdf_sample(p: security.Principal = Depends(current)):
+    r = _rdf()
+    return J({"sample_turtle": r.SAMPLE_TURTLE, "bad_sample": r.validate(r.bad_sample())})
+
+
+class PerturbReq(BaseModel):
+    case: str = Field(..., max_length=30)
+
+
+@router.post("/rdf/perturb")
+def rdf_perturb(req: PerturbReq, p: security.Principal = Depends(current)):
+    return J(_rdf().perturb_and_validate(req.case))
+
+
+class TurtleReq(BaseModel):
+    text: str = Field(..., max_length=20000)
+
+
+@router.post("/rdf/validate")
+def rdf_validate(req: TurtleReq, p: security.Principal = Depends(current)):
+    return J(_rdf().validate_turtle(req.text))
+
+
+@router.get("/rdf/export")
+def rdf_export(what: str = "shapes", fmt: str = "turtle", p: security.Principal = Depends(current)):
+    if what not in ("data", "ontology", "shapes") or fmt not in ("turtle", "json-ld"):
+        raise HTTPException(400, "what 可选 data/ontology/shapes，fmt 可选 turtle/json-ld")
+    text = _rdf().export(fmt, what)
+    cap = 60000
+    return J({"what": what, "fmt": fmt, "size": len(text), "truncated": len(text) > cap, "text": text[:cap]})

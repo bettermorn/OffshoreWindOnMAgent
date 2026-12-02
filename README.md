@@ -64,10 +64,10 @@ OffshoreWindOnMAgent/
 | `test_patterns.py` | 部分—整体、事件—时间、角色—参与者 | PostgreSQL |
 | `test_tools_route.py` | 工具参数本体类型、本体路由 | PostgreSQL |
 | `test_governance.py` | 先验折算、对齐映射、PROV-O、版本生命周期 | PostgreSQL |
-| `test_ontology_api.py` | 本体能力接口：返回、权限、风场 ABAC、版本流程 | PostgreSQL（TestClient，无需启动服务） |
-| `test_rdf.py` | RDF 导出、SHACL 校验（真实图谱符合、违规样例被检出） | PostgreSQL、rdflib、pyshacl（未安装则跳过） |
+| `test_ontology_api.py` | 本体能力接口（含 RDF/SHACL 接口及依赖缺失降级）：返回、权限、风场 ABAC、版本流程 | PostgreSQL（TestClient，无需启动服务） |
+| `test_rdf.py` | RDF 导出、SHACL 校验、形状说明、扰动与自定义 Turtle 校验 | PostgreSQL、rdflib、pyshacl（未安装则跳过） |
 | `test_e2e_api.py` | API 端到端 | 运行中的服务、PostgreSQL、DeepSeek |
-| `frontend_smoke.js` | 前端全部视图冒烟，含「本体能力」7 个标签页 | 运行中的服务、Node |
+| `frontend_smoke.js` | 前端全部视图冒烟，含「本体能力」8 个标签页 | 运行中的服务、Node |
 | `demo_walkthrough.py` | 分角色演示自检 | 运行中的服务 |
 
 
@@ -90,9 +90,9 @@ OffshoreWindOnMAgent/
 - 工具参数的本体类型标注与本体路由
 - 外部系统对齐映射、PROV-O 血缘导出、本体版本生命周期
 - 工单频次平滑折算进原因先验
-- RDF / SHACL 示范：把知识层导出为 RDF，用 SHACL 形状校验整张图（`python3 manage.py rdf validate`），仅供示范，不参与运行时
+- RDF / SHACL 示范：把知识层导出为 RDF，用 SHACL 形状校验整张图，可在前端页面或命令行（`python3 manage.py rdf validate`）运行，仅供示范，不参与运行时
 
-以上能力在前端左侧导航「🧬 本体能力」中以 7 个标签页展示，接口在 `/api/v1/ontology/*`。
+以上能力在前端左侧导航「🧬 本体能力」中以 8 个标签页展示（含 RDF / SHACL 示范页），接口在 `/api/v1/ontology/*`。
 
 详见 [`docs/本体应用.md`](docs/本体应用.md) 与 [`code/README.md`](code/README.md)。
 

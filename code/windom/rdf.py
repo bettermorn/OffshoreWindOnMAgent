@@ -230,3 +230,136 @@ def export(fmt: str = "turtle", which: str = "data") -> str:
         ctx = {"wind": str(WIND), "data": str(DATA), "sh": str(SH), "prov": str(PROV), "rdfs": str(RDFS), "xsd": str(XSD)}
         return g.serialize(format="json-ld", context=ctx, indent=2)
     return g.serialize(format=fmt)
+
+
+# ------------------------------------------------------------------ 6 前端页面所需（均在内存中完成，不写库）
+def available() -> dict:
+    """依赖是否可用。rdflib、pyshacl 未安装时前端据此提示，而不是报错。"""
+    out = {"rdflib": None, "pyshacl": None}
+    for name in out:
+        try:
+            mod = __import__(name)
+            out[name] = getattr(mod, "__version__", "?")
+        except Exception:  # 未安装，或版本冲突（如 pyparsing 过旧）都视为不可用
+            out[name] = None
+    return {**out, "ok": all(out.values())}
+
+
+def shape_list() -> list[dict]:
+    """列出每个形状的来源（手写业务形状 / 由 RELATION_SPEC 自动生成）、目标与约束数，便于在页面上说明“校验了什么”。"""
+    out = []
+    g = shapes_graph()
+    manual = set(_manual_shapes())
+    for s in sorted(set(g.subjects(RDF.type, SH.NodeShape)), key=str):
+        name = str(s).split("#")[-1] if "#" in str(s) else str(s).rsplit("/", 1)[-1]
+        if "/" in str(s).split("#")[-1]:  # 自动生成形状里的子节点（/src、/dst）不单独列出
+            continue
+        msgs = [str(m) for m in g.objects(s, SH.message)]
+        for p in g.objects(s, SH.property):
+            msgs += [str(m) for m in g.objects(p, SH.message)]
+        for n in g.objects(s, SH.node):
+            msgs += [str(m) for m in g.objects(n, SH.message)]
+        target = next(g.objects(s, SH.targetClass), None) or next(g.objects(s, SH.targetSubjectsOf), None)
+        out.append({"name": name, "kind": "手写业务形状" if s in manual else "由 RELATION_SPEC 自动生成",
+                    "target": str(target).split("#")[-1] if target else None,
+                    "target_kind": "类" if next(g.objects(s, SH.targetClass), None) else "属性的使用者",
+                    "rules": sorted(set(msgs))})
+    return out
+
+
+def _manual_shapes() -> list:
+    g = Graph()
+    g.parse(data=SHAPES_TTL, format="turtle")
+    return list(g.subjects(RDF.type, SH.NodeShape))
+
+
+def overview() -> dict:
+    """数据规模与校验结果概览。"""
+    d = data_graph()
+    classes: dict[str, int] = {}
+    for t in KNOWLEDGE_TYPES:
+        classes[t] = len(set(d.subjects(RDF.type, _cls(t))))
+    return {"triples": len(d), "ontology_triples": len(ontology_graph()), "shape_triples": len(shapes_graph()),
+            "classes": classes, "properties": len(ont.RELATION_SPEC), "validation": validate(d)}
+
+
+def perturb_and_validate(case: str) -> dict:
+    """对“当前真实图谱”的内存副本做一处破坏再校验，演示 SHACL 能发现什么。case 见 PERTURBATIONS。不写库。"""
+    if case not in PERTURBATIONS:
+        raise ValueError(f"未知扰动 {case}，可选 {list(PERTURBATIONS)}")
+    d = data_graph()
+    desc = PERTURBATIONS[case][1](d)
+    r = validate(d)
+    return {"case": case, "title": PERTURBATIONS[case][0], "change": desc, **r}
+
+
+def _p_prior(d: Graph) -> str:
+    c = _node("Cause", "GearboxOilTempHigh.CoolerClogged")
+    d.set((c, WIND.prior, Literal(2.5, datatype=XSD.decimal)))
+    return "把“冷却器堵塞/积尘”的先验改成 2.5"
+
+
+def _p_cites(d: Graph) -> str:
+    a = _node("Action", "CleanFilter")
+    for t in list(d.triples((a, _prop("cites"), None))):
+        d.remove(t)
+    return "删掉“清理冷却器滤网”引用的规程"
+
+
+def _p_cause(d: Graph) -> str:
+    f = _node("Fault", "GearboxOilTempHigh")
+    for t in list(d.triples((f, _prop("possible_cause"), None))):
+        d.remove(t)
+    return "删掉“齿轮箱油温过高”的全部可能原因"
+
+
+def _p_range(d: Graph) -> str:
+    f = _node("Fault", "GearboxOilTempHigh")
+    d.add((f, _prop("possible_cause"), _node("Action", "CleanFilter")))
+    return "让“齿轮箱油温过高”的可能原因指向一个措施（终点类型错）"
+
+
+def _p_version(d: Graph) -> str:
+    doc = _node("Document", "WI-GB-001")
+    for t in list(d.triples((doc, WIND.version, None))):
+        d.remove(t)
+    return "抹掉《齿轮箱维护规程》的版本号"
+
+
+# 编号 -> (标题, 扰动函数)
+PERTURBATIONS = {
+    "prior": ("先验超出范围", _p_prior),
+    "cites": ("措施没有规程依据", _p_cites),
+    "no_cause": ("故障没有可能原因", _p_cause),
+    "wrong_range": ("关系终点类型错误", _p_range),
+    "no_version": ("规程没有版本号", _p_version),
+}
+
+
+def validate_turtle(text: str) -> dict:
+    """校验用户提供的一段 Turtle 数据（只用内置形状，数据在内存里解析，不写库）。解析失败抛 ValueError。"""
+    if len(text) > 20000:
+        raise ValueError("数据过长（上限 20000 字符）")
+    if not text.strip():
+        raise ValueError("请先输入 Turtle 数据")
+    g = _bind(Graph())
+    try:
+        g.parse(data=text, format="turtle")
+    except Exception as e:
+        lines = [x.strip() for x in str(e).splitlines() if x.strip()]
+        where = lines[0] if lines else ""
+        what = next((x for x in lines if x.startswith("Bad syntax")), lines[1] if len(lines) > 1 else "")
+        raise ValueError(f"Turtle 解析失败：{where} {what.split(' at ^')[0]}".strip())
+    return {"triples": len(g), **validate(g)}
+
+
+SAMPLE_TURTLE = """@prefix wind: <urn:windom:ontology#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+# 一个先验超范围、又没有对应措施的原因
+<urn:windom:data/Cause/MyCause> a wind:Cause ;
+    wind:prior "1.7"^^xsd:decimal .
+
+# 一个没有任何可能原因的故障
+<urn:windom:data/Fault/MyFault> a wind:Fault .
+"""

@@ -104,7 +104,7 @@ code/
   - 血缘：`export_prov()` 把来源、抽取模型、审核人映射为 PROV-O（JSON-LD）。
   - 版本：表 `ontology_versions`，生命周期为 草稿、评审、生效、废弃，评审人不能是提案人；`drift()` 比对 `ontology.py` 当前内容与生效版本快照。
   - 说明：`seed_default_mappings()` 目前需手动调用（也可在前端「本体能力 → 对齐·血缘·版本」点「写入默认映射」），尚未接入初始化。
-- **前端与 API**：左侧导航「🧬 本体能力」把以上能力做成 7 个标签页（能力问句、类型约束、作业限值、资质有效期、部件树与时间线、对齐·血缘·版本、工具类型与路由）。接口在 `/api/v1/ontology/*`（实现见 `windom/api/ontology_api.py`），登录即可只读访问；涉及具体资产的查询按风场做 ABAC 校验；同步入图、写入默认映射、本体版本的提案/评审等写操作需 `approve:L3` 权限，且提案人不能评审自己的版本。
+- **前端与 API**：左侧导航「🧬 本体能力」把以上能力做成 8 个标签页（能力问句、类型约束、作业限值、资质有效期、部件树与时间线、对齐·血缘·版本、工具类型与路由、RDF / SHACL 示范）。接口在 `/api/v1/ontology/*`（实现见 `windom/api/ontology_api.py`），登录即可只读访问；涉及具体资产的查询按风场做 ABAC 校验；同步入图、写入默认映射、本体版本的提案/评审等写操作需 `approve:L3` 权限，且提案人不能评审自己的版本。
 
 | 接口 | 用途 |
 | --- | --- |
@@ -116,6 +116,7 @@ code/
 | `GET /mappings` `POST /mappings/seed` `GET /provenance` | 对齐映射；PROV-O 血缘 |
 | `GET/POST /versions` `POST /versions/{v}/submit｜review｜deprecate` | 本体版本生命周期 |
 | `GET /tools` `POST /route` | 工具参数本体类型；本体路由 |
+| `GET /rdf/status｜overview｜shapes｜sample` `POST /rdf/perturb｜validate` `GET /rdf/export` | RDF/SHACL 示范：依赖状态、概览与真实图谱校验、形状说明、示例数据；对内存副本做扰动后校验、校验自定义 Turtle；导出。全部在内存中完成，不写库；依赖缺失时除 `status` 外返回 503 与安装说明 |
 
 尚未实现（建议后续）：让本体路由真正约束工具选择；对齐映射目前只有查看和写入默认映射，没有逐条编辑界面。
 
@@ -137,9 +138,11 @@ python3 manage.py rdf export shapes              # 导出 SHACL 形状（Turtle�
 python3 manage.py rdf export data json-ld        # 导出图谱实例（JSON-LD）；what 可选 data / ontology / shapes
 ```
 
+**前端页面**：「🧬 本体能力 → RDF / SHACL（示范）」把以上能力放到页面上：顶部是三元组数量、形状数量和真实图谱校验结果；左侧列出每个 SHACL 形状的来源（手写 / 自动生成）、目标和规则；右侧可以点选五种“扰动”（先验超范围、措施无依据、故障无原因、终点类型错、规程无版本）或一段故意写错的数据，看 SHACL 报出什么；下方可以粘贴自己的 Turtle 校验，也可以导出形状、本体词汇或图谱实例（Turtle / JSON-LD）。所有扰动都作用在内存副本上，不影响真实数据。依赖缺失时页面只显示安装提示，其余本体页面不受影响。
+
 与运行时校验的关系：`kg.add_relation` 里的 Python 检查负责写入时拦截；SHACL 负责离线、批量地核查整张图，且能表达 Python 检查没覆盖的约束（数量下限、数值范围、必填属性）。两者没有互相依赖，也没有保证一致，修改 `RELATION_SPEC` 后，自动生成的那部分形状会随之变化，手写的业务形状需要自己维护。
 
-这只是示范：没有把 SHACL 接入写入流程，也没有 SPARQL 端点或三元组库，数据每次从 PostgreSQL 现导出。依赖是可选的，未安装时 `windom/rdf.py` 导入失败，`manage.py rdf` 会给出安装提示，`tests/test_rdf.py` 自动跳过，主系统不受影响。
+这只是示范：没有把 SHACL 接入写入流程，也没有 SPARQL 端点或三元组库，数据每次从 PostgreSQL 现导出。依赖是可选的，未安装时 `manage.py rdf` 会给出安装提示，前端页面和 `/rdf/*` 接口会降级（页面显示安装提示，接口返回 503），`tests/test_rdf.py` 自动跳过，主系统不受影响。
 
 ## 测试
 
@@ -147,11 +150,11 @@ python3 manage.py rdf export data json-ld        # 导出图谱实例（JSON-LD�
 python3 -m pytest tests/test_unit.py -q                 # 35 项单元测试（含 WORM、边缘缓存、护栏、贝叶斯排序、本体约束）
 python3 -m pytest tests/test_cq.py tests/test_patterns.py -q   # 10 项：CQ 回归与覆盖率、三个设计模式
 python3 -m pytest tests/test_tools_route.py tests/test_governance.py -q   # 11 项：工具参数本体类型与路由、freq 先验/对齐/血缘/版本
-python3 -m pytest tests/test_ontology_api.py -q         # 10 项：本体 API（返回、权限、风场 ABAC、版本流程），无需启动服务
-python3 -m pytest tests/test_rdf.py -q                  # 7 项：RDF 导出与 SHACL 校验示范（需 rdflib、pyshacl，未安装则跳过）
+python3 -m pytest tests/test_ontology_api.py -q         # 12 项：本体 API（返回、权限、风场 ABAC、版本流程、RDF 接口及依赖缺失降级），无需启动服务
+python3 -m pytest tests/test_rdf.py -q                  # 16 项：RDF 导出与 SHACL 校验示范（需 rdflib、pyshacl，未安装则跳过）
 python3 manage.py serve &                               # 另开终端
 python3 -m pytest tests/test_e2e_api.py -q              # 19 项端到端（真实 PostgreSQL + DeepSeek）
-node tests/frontend_smoke.js                            # 前端全部视图冒烟（含本体能力 7 个标签页）
+node tests/frontend_smoke.js                            # 前端全部视图冒烟（含本体能力 8 个标签页）
 ```
 
 ## 注意事项

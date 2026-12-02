@@ -233,7 +233,7 @@ VIEWS.kg = async el => {
 };
 
 /* ---------------- 视图: 本体能力 ---------------- */
-const ONTO_TABS = [["cq", "能力问句"], ["schema", "类型约束"], ["safety", "作业限值"], ["qual", "资质有效期"], ["tree", "部件树与时间线"], ["gov", "对齐·血缘·版本"], ["tools", "工具类型与路由"]];
+const ONTO_TABS = [["cq", "能力问句"], ["schema", "类型约束"], ["safety", "作业限值"], ["qual", "资质有效期"], ["tree", "部件树与时间线"], ["gov", "对齐·血缘·版本"], ["tools", "工具类型与路由"], ["rdf", "RDF / SHACL（示范）"]];
 const okTag = (ok, y = "通过", n = "不通过") => `<span class="tag ${ok ? "ok" : "crit"}">${ok ? y : n}</span>`;
 const isL3 = () => S.user.perms.some(p => ["*", "approve:L3"].includes(p));
 VIEWS.onto = async (el, tab) => {
@@ -345,6 +345,43 @@ ONTO.tools = async b => {
     <div><b class="small">子图</b><div class="chips">${o.subgraphs.map(x => `<span class="chip">${x}</span>`).join("") || '<span class="mute small">无</span>'}</div></div>
     <div><b class="small">候选工具</b><div class="chips">${o.tools.map(x => `<span class="chip">${x}</span>`).join("") || '<span class="mute small">无</span>'}</div></div>`; } catch (e) { out.innerHTML = `<span class="crit">${esc(e.message)}</span>`; } };
   $("#rg", b).onclick = run; run();
+};
+const shortIri = s => String(s || "").replace("urn:windom:data/", "").replace("urn:windom:ontology#", "wind:");
+const shaclRows = vs => vs.length ? `<table><tr><th>约束</th><th>节点</th><th>提示</th></tr>${vs.map(v => `<tr><td><span class="tag crit">${esc((v.component || "").replace("ConstraintComponent", ""))}</span></td><td class="small">${esc(shortIri(v.focus))}</td><td class="small">${esc(v.message || "")}</td></tr>`).join("")}</table>` : '<div class="small ok">无违规</div>';
+ONTO.rdf = async b => {
+  const st = await api("/ontology/rdf/status");
+  if (!st.ok) { b.innerHTML = `<div class="card"><h3>RDF / SHACL 示范<span class="r">仅供示范</span></h3><div class="crit mb">RDF/SHACL 依赖不可用（rdflib：${st.rdflib || "未安装"}，pyshacl：${st.pyshacl || "未安装"}）。</div><div class="small mute">在服务器上执行：<code>pip install rdflib pyshacl 'pyparsing&gt;=3.1'</code>，然后重启服务。主系统的其它功能不受影响。</div></div>`; return; }
+  const [ov, sh, sp] = await Promise.all([api("/ontology/rdf/overview"), api("/ontology/rdf/shapes"), api("/ontology/rdf/sample")]);
+  b.innerHTML = `<div class="small mute mb">示范：用 RDF + SHACL 这套标准技术栈，把同一份图谱导出并校验。数据每次从 PostgreSQL 现导出、在内存中校验，不写库，也不参与运行时的写入校验。</div>
+  <div class="grid g4 mb"><div class="card kpi"><span class="l">知识层三元组</span><span class="v">${ov.triples}</span><span class="s mute">本体 ${ov.ontology_triples} · 形状 ${ov.shape_triples}</span></div>
+  <div class="card kpi"><span class="l">导出的类</span><span class="v">${Object.keys(ov.classes).length}</span><span class="s mute">${Object.entries(ov.classes).map(([k, v]) => k + " " + v).slice(0, 3).join(" · ")}…</span></div>
+  <div class="card kpi"><span class="l">SHACL 形状</span><span class="v">${sh.shapes.length}</span><span class="s mute">手写 ${sh.shapes.filter(x => x.kind.startsWith("手写")).length} · 自动生成 ${sh.shapes.filter(x => !x.kind.startsWith("手写")).length}</span></div>
+  <div class="card kpi"><span class="l">真实图谱校验</span><span class="v ${ov.validation.conforms ? "ok" : "crit"}">${ov.validation.conforms ? "符合" : ov.validation.count + " 条违规"}</span><span class="s mute">pyshacl ${st.pyshacl} · rdflib ${st.rdflib}</span></div></div>
+  ${ov.validation.conforms ? "" : `<div class="card mb"><h3>真实图谱的违规</h3>${shaclRows(ov.validation.violations)}</div>`}
+  <div class="grid g2 mb"><div class="card"><h3>SHACL 形状：校验了什么<span class="r">${sh.shapes.length} 个</span></h3><div style="max-height:360px;overflow:auto"><table><tr><th>形状</th><th>来源</th><th>目标</th><th>规则</th></tr>${sh.shapes.map(s => `<tr><td class="small">${esc(s.name)}</td><td><span class="tag ${s.kind.startsWith("手写") ? "pri" : ""}">${s.kind.startsWith("手写") ? "手写" : "自动生成"}</span></td><td class="small">${esc(s.target || "")}${s.target_kind === "类" ? "" : "（属性）"}</td><td class="small">${s.rules.map(esc).join("<br>")}</td></tr>`).join("")}</table></div>
+  <div class="small mute mt">“自动生成”的形状由 <code>RELATION_SPEC</code> 的起点、终点类型生成；“手写”的是业务约束（数量下限、数值范围、必填属性）。</div></div>
+  <div class="card"><h3>动一下数据，看 SHACL 能不能发现<span class="r">在真实图谱的内存副本上改，不写库</span></h3><div class="chips" id="rp">${sh.perturbations.map(p => `<span class="chip" data-c="${p.case}">${esc(p.title)}</span>`).join("")}<span class="chip" data-c="__sample">一段故意写错的数据</span></div><div id="rpr" class="mt small mute">点上面任意一项</div></div></div>
+  <div class="grid g2 mb"><div class="card"><h3>校验你自己的 Turtle<span class="r">只用内置形状</span></h3><textarea id="rtx" style="min-height:190px;font-family:monospace;font-size:12px">${esc(sp.sample_turtle)}</textarea><div class="row mt"><button class="btn" id="rvb">校验</button><button class="btn" id="rvr">恢复示例</button><span id="rvm" class="small"></span></div><div id="rvr2" class="mt"></div></div>
+  <div class="card"><h3>导出<span class="r">Turtle / JSON-LD</span></h3><div class="toolbar"><select id="rew"><option value="shapes">SHACL 形状</option><option value="ontology">本体词汇</option><option value="data">图谱实例</option></select><select id="ref"><option value="turtle">Turtle</option><option value="json-ld">JSON-LD</option></select><button class="btn" id="reb">导出</button><span id="rem" class="small mute"></span></div><pre class="json" id="rep" style="max-height:300px">点“导出”查看</pre></div></div>`;
+  const out = $("#rpr", b);
+  $$("#rp [data-c]", b).forEach(ch => ch.onclick = async () => {
+    out.innerHTML = '<span class="mute">校验中…</span>';
+    try {
+      const r = ch.dataset.c === "__sample" ? { title: "一段故意写错的数据（8 种问题）", change: "故障没有原因、先验 1.7、频次 -3、措施无依据、规程无版本、可能原因指向措施", ...sp.bad_sample } : await post("/ontology/rdf/perturb", { case: ch.dataset.c });
+      out.innerHTML = `<div class="mb"><b>${esc(r.title)}</b> <span class="mute">${esc(r.change)}</span></div>${okTag(r.conforms, "符合", r.count + " 条违规")}${shaclRows(r.violations)}`;
+    } catch (e) { out.innerHTML = `<span class="crit">${esc(e.message)}</span>`; }
+  });
+  $("#rvr", b).onclick = () => { $("#rtx", b).value = sp.sample_turtle; $("#rvr2", b).innerHTML = ""; $("#rvm", b).textContent = ""; };
+  $("#rvb", b).onclick = async () => {
+    const o = $("#rvr2", b), m = $("#rvm", b); m.textContent = ""; o.innerHTML = "";
+    try { const r = await post("/ontology/rdf/validate", { text: $("#rtx", b).value }); m.innerHTML = `<span class="mute">${r.triples} 条三元组</span>`; o.innerHTML = `${okTag(r.conforms, "符合", r.count + " 条违规")}${shaclRows(r.violations)}`; }
+    catch (e) { m.innerHTML = `<span class="crit">${esc(e.message)}</span>`; }
+  };
+  $("#reb", b).onclick = async () => {
+    const m = $("#rem", b), pre = $("#rep", b); m.textContent = "";
+    try { const r = await api(`/ontology/rdf/export?what=${$("#rew", b).value}&fmt=${$("#ref", b).value}`); pre.textContent = r.text; m.textContent = `${(r.size / 1024).toFixed(1)} KB${r.truncated ? "，仅显示前 60000 字符" : ""}`; }
+    catch (e) { m.innerHTML = `<span class="crit">${esc(e.message)}</span>`; }
+  };
 };
 
 /* ---------------- 视图: 知识审核台 ---------------- */

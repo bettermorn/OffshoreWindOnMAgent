@@ -30,7 +30,7 @@ python3 manage.py serve        # 首次启动自动建库(windom_agent)/建表/�
 
 ## 演示
 
-完整的分角色演示手册见 **[DEMO.md](DEMO.md)**（约 25 分钟，覆盖 operator / engineer / approver 双人 / 知识管理员 / 领域专家 / admin 共 8 个账号，并含自动化自检 `tests/demo_walkthrough.py`）。
+完整的分角色演示手册见 **[DEMO.md](DEMO.md)**（约 30 分钟，覆盖 operator / engineer / approver 双人 / 知识管理员 / 领域专家 / admin 共 8 个账号，含第八幕「本体能力」页面演示，并有自动化自检 `tests/demo_walkthrough.py`）。
 
 ## 目录
 
@@ -42,6 +42,7 @@ code/
 ├── windom/
 │   ├── config.py db.py schema.sql   # 配置 / PostgreSQL 访问层 / 数据模型
 │   ├── ontology.py seed*.py         # 本体与故障因果知识 / 初始化数据
+│   ├── cq.py rdf.py                 # 能力问句清单 / RDF 与 SHACL 示范
 │   ├── llm.py                       # DeepSeek(OpenAI 兼容) 封装: JSON 重试、流式、token 计量
 │   ├── security.py                  # RBAC+ABAC、JWT、输入/输出护栏、风险分级、哈希链审计(WORM)
 │   ├── services/                    # 图谱/文档检索/时序双库/规则/诊断/能效/资源/工单/知识工程/改进/报表
@@ -49,7 +50,7 @@ code/
 │   ├── agents/                      # 总控 Agent + 7 个专业 Agent（六层内部结构）
 │   ├── edge/                        # 边缘节点(72h 缓存/断链续传/校验和幂等) + SCADA 仿真器
 │   ├── jobs.py                      # 后台作业（Temporal 的单机等价实现）
-│   └── api/app.py                   # FastAPI: REST + SSE + WebSocket
+│   └── api/                         # FastAPI: REST + SSE + WebSocket（app.py）；本体能力接口（ontology_api.py）
 ├── web/                             # 单页前端（无需构建）
 └── tests/                           # 单元 / API 端到端 / 前端冒烟
 ```
@@ -82,7 +83,7 @@ code/
 
 ## 本体扩充（依据 `docs/本体应用.md` 第 6 节）
 
-已落地（轻量版，不引入 RDF/SHACL 技术栈）：
+已落地。运行时的写入校验用轻量的 Python 实现；另附一套 RDF/SHACL 示范（见下文「RDF / SHACL 示范」），仅供演示与离线核查，不参与运行时：
 
 - **6.1 约束声明化**：`ontology.RELATION_SPEC` 为每种关系声明起点类型与终点类型；`kg.add_relation/bulk_relations` 写入前调用 `check_relation` 校验，违规抛 `OntologyViolation`。同时修正了手册与实现的漂移（`handles/adopted/root_cause/result/on_component` 允许从 `Case` 或 `WorkOrder` 出发，`has_fault` 允许从 `ComponentClass` 出发）。`RELATION_TYPES` 保留为兼容视图。
 - **6.4 硬规则可解释**：`ontology.safety_violations(needs, wave, wind, visibility_km)` 返回每条违反的限值规则编号与原因（如 CQ-03：浪高 1.8 米时登塔作业被拒及依据）。
@@ -102,9 +103,43 @@ code/
   - 对齐：`services/ontology_gov.py` 与表 `ontology_mappings`，用 SKOS 匹配类型记录外部点位、设备编码到本体的映射；`resolve` 默认只认 exactMatch，closeMatch 等不强行等同；`unmapped` 列出缺口。
   - 血缘：`export_prov()` 把来源、抽取模型、审核人映射为 PROV-O（JSON-LD）。
   - 版本：表 `ontology_versions`，生命周期为 草稿、评审、生效、废弃，评审人不能是提案人；`drift()` 比对 `ontology.py` 当前内容与生效版本快照。
-  - 说明：`seed_default_mappings()` 目前需手动调用，尚未接入初始化；本体版本流程还没有 API 入口。
+  - 说明：`seed_default_mappings()` 目前需手动调用（也可在前端「本体能力 → 对齐·血缘·版本」点「写入默认映射」），尚未接入初始化。
+- **前端与 API**：左侧导航「🧬 本体能力」把以上能力做成 7 个标签页（能力问句、类型约束、作业限值、资质有效期、部件树与时间线、对齐·血缘·版本、工具类型与路由）。接口在 `/api/v1/ontology/*`（实现见 `windom/api/ontology_api.py`），登录即可只读访问；涉及具体资产的查询按风场做 ABAC 校验；同步入图、写入默认映射、本体版本的提案/评审等写操作需 `approve:L3` 权限，且提案人不能评审自己的版本。
 
-尚未实现（建议后续）：为对齐映射、本体版本提供 API 与前端入口；让本体路由真正约束工具选择。
+| 接口 | 用途 |
+| --- | --- |
+| `GET /summary` `GET /cq` | 概览；能力问句与覆盖率 |
+| `GET /schema` `POST /check-relation` | 关系声明；校验一条关系 |
+| `GET /safety-limits` `GET /safety-check` | 作业限值；判定一次作业 |
+| `GET /qualifications` | 谁持有某资质 / 谁能执行某措施（可指定日期） |
+| `GET /descendants` `GET /timeline` `POST /sync` | 部件递归、事件时间线；同步入图 |
+| `GET /mappings` `POST /mappings/seed` `GET /provenance` | 对齐映射；PROV-O 血缘 |
+| `GET/POST /versions` `POST /versions/{v}/submit｜review｜deprecate` | 本体版本生命周期 |
+| `GET /tools` `POST /route` | 工具参数本体类型；本体路由 |
+
+尚未实现（建议后续）：让本体路由真正约束工具选择；对齐映射目前只有查看和写入默认映射，没有逐条编辑界面。
+
+## RDF / SHACL 示范（仅供示范）
+
+`docs/本体应用.md` 6.1 提到，约束声明化的完整做法是用 SHACL。`windom/rdf.py` 用 `rdflib` + `pyshacl` 把这一做法跑通，作为对照示范：
+
+- **本体 → RDF**：`rdf.ontology_graph()` 把实体类型和 `RELATION_SPEC` 里的关系导出为 RDF 词汇（类、属性，中文标签）。
+- **图谱 → RDF**：`rdf.data_graph()` 把知识层（故障、原因、措施、备件、规程、预警等级、部件类型）导出为实例数据，关系取自当前有效的 `kg_relations`，原因的先验与频次作为属性，来源用 `prov:wasDerivedFrom` 表达。运行层的传感器、事件、工单等体量大，不在导出范围内。
+- **SHACL 形状**：`rdf.shapes_graph()` 由两部分组成——（1）由 `RELATION_SPEC` 自动生成的“起点类型、终点类型”形状；（2）手写的业务形状：每个故障至少一个可能原因、每个原因至少一个措施、先验在 (0,1] 之间、频次为非负整数、每个措施至少引用一份规程、每份规程必须有版本号。
+- **校验**：`rdf.validate()` 用 `pyshacl` 校验，返回是否符合以及每条违规的节点、约束类型和提示。当前真实图谱符合全部形状。
+- **违规示范**：`rdf.bad_sample()` 是一小段故意写错的数据（故障没有原因、先验 1.7、频次 -3、措施无依据、规程无版本、“可能原因”指向了措施），共检出 8 条违规。它只在内存里构造，不写库。
+
+```bash
+pip install rdflib pyshacl 'pyparsing>=3.1'      # 已写入 requirements.txt
+python3 manage.py rdf validate                   # 校验真实图谱（有违规时退出码为 1）
+python3 manage.py rdf validate --sample          # 校验故意写错的示范数据，看 SHACL 能拦下什么
+python3 manage.py rdf export shapes              # 导出 SHACL 形状（Turtle）
+python3 manage.py rdf export data json-ld        # 导出图谱实例（JSON-LD）；what 可选 data / ontology / shapes
+```
+
+与运行时校验的关系：`kg.add_relation` 里的 Python 检查负责写入时拦截；SHACL 负责离线、批量地核查整张图，且能表达 Python 检查没覆盖的约束（数量下限、数值范围、必填属性）。两者没有互相依赖，也没有保证一致，修改 `RELATION_SPEC` 后，自动生成的那部分形状会随之变化，手写的业务形状需要自己维护。
+
+这只是示范：没有把 SHACL 接入写入流程，也没有 SPARQL 端点或三元组库，数据每次从 PostgreSQL 现导出。依赖是可选的，未安装时 `windom/rdf.py` 导入失败，`manage.py rdf` 会给出安装提示，`tests/test_rdf.py` 自动跳过，主系统不受影响。
 
 ## 测试
 
@@ -112,9 +147,11 @@ code/
 python3 -m pytest tests/test_unit.py -q                 # 35 项单元测试（含 WORM、边缘缓存、护栏、贝叶斯排序、本体约束）
 python3 -m pytest tests/test_cq.py tests/test_patterns.py -q   # 10 项：CQ 回归与覆盖率、三个设计模式
 python3 -m pytest tests/test_tools_route.py tests/test_governance.py -q   # 11 项：工具参数本体类型与路由、freq 先验/对齐/血缘/版本
+python3 -m pytest tests/test_ontology_api.py -q         # 10 项：本体 API（返回、权限、风场 ABAC、版本流程），无需启动服务
+python3 -m pytest tests/test_rdf.py -q                  # 7 项：RDF 导出与 SHACL 校验示范（需 rdflib、pyshacl，未安装则跳过）
 python3 manage.py serve &                               # 另开终端
 python3 -m pytest tests/test_e2e_api.py -q              # 19 项端到端（真实 PostgreSQL + DeepSeek）
-node tests/frontend_smoke.js                            # 前端全部视图冒烟
+node tests/frontend_smoke.js                            # 前端全部视图冒烟（含本体能力 7 个标签页）
 ```
 
 ## 注意事项

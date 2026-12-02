@@ -115,9 +115,12 @@ def test_ontology_relation_constraints():
     assert ont.check_relation("Fault", "no_such_rel", "Cause")
     e1 = kg.upsert_entity("Cause", "T.tmp1", "tmp1")
     e2 = kg.upsert_entity("Action", "tmpA", "tmpA")
-    with pytest.raises(kg.OntologyViolation):
-        kg.add_relation(e1, "possible_cause", e2)
-    assert kg.conflict_rate() > 0
+    try:
+        with pytest.raises(kg.OntologyViolation):
+            kg.add_relation(e1, "possible_cause", e2)
+        assert kg.conflict_rate() > 0
+    finally:
+        db.x("DELETE FROM kg_entities WHERE id = ANY(%s)", ([e1, e2],))
 
 
 def test_safety_rules_cq03():

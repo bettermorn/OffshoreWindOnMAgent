@@ -1,0 +1,120 @@
+"""本体能力 API 测试：接口返回、权限、风场 ABAC、非法参数。使用 TestClient，不需要启动服务。"""
+from __future__ import annotations
+
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from windom import db
+from windom.api.app import app
+
+C = TestClient(app)
+P = "/api/v1/ontology"
+
+
+def _h(user: str) -> dict:
+    r = C.post("/api/v1/auth/login", json={"username": user, "password": "windom123"})
+    return {"Authorization": "Bearer " + r.json()["token"]}
+
+
+@pytest.fixture(scope="module")
+def op():
+    return _h("operator1")
+
+
+@pytest.fixture(scope="module")
+def op2():
+    return _h("operator2")
+
+
+@pytest.fixture(scope="module")
+def ap():
+    return _h("approver1")
+
+
+def test_requires_login():
+    assert C.get(P + "/cq").status_code == 401
+
+
+def test_summary_and_cq(op):
+    s = C.get(P + "/summary", headers=op).json()
+    assert s["entity_types"] >= 23 and s["relation_types"] >= 22 and s["typed_tools"] >= 4
+    r = C.get(P + "/cq", headers=op).json()
+    assert r["total"] == 4 and r["coverage"] == 1.0 and all(x["ok"] for x in r["results"])
+
+
+def test_schema_and_check_relation(op):
+    s = C.get(P + "/schema", headers=op).json()
+    assert "contains" in s["transitive"] and any(x["rel"] == "possible_cause" for x in s["relations"])
+    bad = C.post(P + "/check-relation", headers=op, json={"src_type": "Cause", "rel": "possible_cause", "dst_type": "Cause"}).json()
+    assert bad["ok"] is False and "Fault" in bad["reason"]
+    assert C.post(P + "/check-relation", headers=op, json={"src_type": "Fault", "rel": "possible_cause", "dst_type": "Cause"}).json()["ok"] is True
+
+
+def test_safety_check(op):
+    r = C.get(P + "/safety-check?needs=climb,hv&wave=1.8", headers=op).json()
+    assert r["allowed"] is False and [v["need"] for v in r["violations"]] == ["climb"]
+    assert C.get(P + "/safety-check?needs=climb&wave=1.0&wind=8&visibility_km=5", headers=op).json()["allowed"] is True
+    assert C.get(P + "/safety-check?needs=fly", headers=op).status_code == 400
+    assert C.get(P + "/safety-limits", headers=op).json()["limits"]["climb"]["max_wave"] == 1.5
+
+
+def test_qualifications(op):
+    q = C.get(P + "/qualifications?qual=climb", headers=op).json()
+    assert "EH-01-P05" in {p["code"] for p in q["expired"]}
+    a = C.get(P + "/qualifications?action=RefillTrOil", headers=op).json()
+    assert set(a["required"]) == {"offshore", "hv_electric"} and a["people"] and all(p["role"] == "高压电工" for p in a["people"])
+    assert C.get(P + "/qualifications?qual=nope", headers=op).status_code == 400
+    assert C.get(P + "/qualifications?qual=climb&on_date=xx", headers=op).status_code == 400
+    assert "actions" in C.get(P + "/qualifications", headers=op).json()
+
+
+def test_descendants_timeline_and_abac(op, op2):
+    d = C.get(P + "/descendants?root=WT-023&types=Component", headers=op).json()
+    assert d["total"] == 7 and "WT-023-GB" in {x["key"] for x in d["items"]}
+    assert C.get(P + "/timeline?asset=WT-023&days=365&limit=5", headers=op).status_code == 200
+    # operator2 只有二号场，不能查一号场资产
+    assert C.get(P + "/descendants?root=WT-023", headers=op2).status_code == 403
+    assert C.get(P + "/timeline?asset=WT-023", headers=op2).status_code == 403
+
+
+def test_sync_needs_l3(op, ap):
+    assert C.post(P + "/sync", headers=op).status_code == 403
+    r = C.post(P + "/sync", headers=ap).json()
+    assert r["people"] > 0
+
+
+def test_mappings_provenance(op, ap):
+    assert C.post(P + "/mappings/seed", headers=op).status_code == 403
+    assert C.post(P + "/mappings/seed", headers=ap).json()["mappings"] > 0
+    m = C.get(P + "/mappings?ext_system=SCADA&unmapped=SCADA.GEARBOX_OIL_TEMP,SCADA.UNKNOWN_POINT", headers=op).json()
+    assert m["unmapped"] == ["SCADA.UNKNOWN_POINT"]
+    pv = C.get(P + "/provenance?limit=2", headers=op).json()
+    assert pv["@context"]["prov"] and len(pv["@graph"]) == 2
+
+
+def test_version_workflow_via_api(op, ap):
+    ver = f"API-{int(time.time())}"
+    try:
+        assert C.post(P + "/versions", headers=op, json={"version": ver, "changes": []}).status_code == 403
+        assert C.post(P + "/versions", headers=ap, json={"version": ver, "changes": ["测试"]}).json()["status"] == "draft"
+        assert C.post(P + f"/versions/{ver}/review", headers=ap, json={"decision": "approve"}).status_code == 400  # 草稿不能直接生效
+        assert C.post(P + f"/versions/{ver}/submit", headers=ap).json()["status"] == "in_review"
+        # 提案人不能评审自己的版本
+        assert C.post(P + f"/versions/{ver}/review", headers=ap, json={"decision": "approve"}).status_code == 403
+        v = C.get(P + "/versions", headers=op).json()
+        assert any(x["version"] == ver for x in v["items"]) and "drift" in v
+    finally:
+        db.x("DELETE FROM ontology_versions WHERE version=%s", (ver,))
+
+
+def test_tools_and_route(op, op2):
+    t = C.get(P + "/tools", headers=op).json()
+    typed = {x["name"]: x["typed_params"] for x in t["tools"] if x["typed_params"]}
+    assert {"kg_query", "workorder_search", "ts_diagnose", "workorder_create_draft"} <= set(typed)
+    assert typed["ts_diagnose"][0]["ontology_type"] == "Fault" and len(typed["ts_diagnose"][0]["allowed"]) == 10
+    r = C.post(P + "/route", headers=op, json={"text": "WT-023齿轮箱温高，谁有资质处理，浪高1.8米能出海吗"}).json()
+    assert {"Fault", "Qualification", "Env"} <= set(r["ontology"]["concepts"])
+    assert C.post(P + "/route", headers=op2, json={"text": "分析 WT-023 齿轮箱"}).status_code == 403
+    assert C.post(P + "/route", headers=op, json={"text": ""}).status_code == 422

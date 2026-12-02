@@ -24,6 +24,11 @@ def main() -> int:
     ij.add_argument("asset")
     ij.add_argument("scenario")
     ij.add_argument("ramp", nargs="?", type=float, default=15.0)
+    rd = sub.add_parser("rdf", help="RDF/SHACL 示范: rdf export [data|ontology|shapes] [turtle|json-ld] | rdf validate [--sample]")
+    rd.add_argument("action", choices=["export", "validate"])
+    rd.add_argument("what", nargs="?", default="data", choices=["data", "ontology", "shapes"])
+    rd.add_argument("fmt", nargs="?", default="turtle", choices=["turtle", "json-ld"])
+    rd.add_argument("--sample", action="store_true", help="validate 时改用故意写错的示范数据（不写库）")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -70,6 +75,20 @@ def main() -> int:
     elif args.cmd == "inject":
         from windom.services import faults
         print(faults.inject(args.asset, args.scenario, args.ramp))
+    elif args.cmd == "rdf":
+        try:
+            from windom import rdf
+        except ImportError as e:
+            print(f"RDF/SHACL 示范需要 rdflib、pyshacl 和 pyparsing>=3.1：pip install rdflib pyshacl 'pyparsing>=3.1'（{e}）")
+            return 2
+        if args.action == "export":
+            print(rdf.export(args.fmt, args.what))
+        else:
+            r = rdf.validate(rdf.bad_sample() if args.sample else None)
+            print(f"{'示范数据' if args.sample else '真实图谱'} conforms={r['conforms']} 违规 {r['count']} 条")
+            for v in r["violations"]:
+                print(f"  [{v['component'].replace('ConstraintComponent', '')}] {(v['focus'] or '').split('/')[-1]}：{v['message']}")
+            return 0 if (r["conforms"] or args.sample) else 1
     elif args.cmd == "serve":
         import uvicorn
         uvicorn.run("windom.api.app:app", host=args.host, port=args.port, log_level="info")

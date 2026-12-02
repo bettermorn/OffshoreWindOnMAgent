@@ -52,6 +52,9 @@ app = FastAPI(title="海上风电场运维智能体 API", version="1.0.0", lifes
               description="Offshore Wind O&M Agent — 技术设计方案 V2.0 的工程实现。/api/v1/...")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
+from .ontology_api import router as ontology_router  # noqa: E402
+app.include_router(ontology_router)
+
 
 def J(o: Any) -> JSONResponse:
     return JSONResponse(jsonable_encoder(o, custom_encoder={dt.datetime: lambda d: d.isoformat()}))

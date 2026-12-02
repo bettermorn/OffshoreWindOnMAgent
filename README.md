@@ -13,6 +13,7 @@ OffshoreWindOnMAgent/
 │   └── 本体应用.md                # 本体论在本项目中的应用与扩充建议
 └── code/                          # 可运行系统
     ├── README.md                  # 详细的快速开始、设计要点、与设计文档的差异
+    ├── DEMO.md                    # 分角色演示手册（9 幕，约 30 分钟）
     ├── manage.py                  # 管理入口：initdb / seed / serve / check / inject / restock / reset
     ├── requirements.txt           # Python 依赖
     ├── config.env.bak             # 配置模板（复制为 config.env 后填写密钥与数据库参数）
@@ -28,9 +29,10 @@ OffshoreWindOnMAgent/
         ├── security.py            # RBAC+ABAC、JWT、输入输出护栏、风险分级、哈希链审计
         ├── ontology.py            # 本体：实体/关系类型与约束、传感器、故障因果知识、安全限值、术语词表
         ├── cq.py                  # 能力问句（CQ）清单与覆盖率
+        ├── rdf.py                 # RDF 导出与 SHACL 校验示范（可选依赖 rdflib、pyshacl）
         ├── seed.py  seed_docs.py  # 初始化数据与示例规程
         ├── jobs.py                # 后台作业（监控、归档、周期工单、知识沉淀、图谱同步、模型迭代）
-        ├── api/                   # FastAPI：REST + SSE + WebSocket
+        ├── api/                   # FastAPI：REST + SSE + WebSocket（app.py）；本体能力接口（ontology_api.py）
         ├── agents/                # 总控 Agent、专业 Agent、意图识别与本体路由
         ├── tools/                 # 工具注册中心：参数校验、最小权限、配额、熔断、审计
         ├── services/              # 业务服务（见下表）
@@ -62,8 +64,10 @@ OffshoreWindOnMAgent/
 | `test_patterns.py` | 部分—整体、事件—时间、角色—参与者 | PostgreSQL |
 | `test_tools_route.py` | 工具参数本体类型、本体路由 | PostgreSQL |
 | `test_governance.py` | 先验折算、对齐映射、PROV-O、版本生命周期 | PostgreSQL |
+| `test_ontology_api.py` | 本体能力接口：返回、权限、风场 ABAC、版本流程 | PostgreSQL（TestClient，无需启动服务） |
+| `test_rdf.py` | RDF 导出、SHACL 校验（真实图谱符合、违规样例被检出） | PostgreSQL、rdflib、pyshacl（未安装则跳过） |
 | `test_e2e_api.py` | API 端到端 | 运行中的服务、PostgreSQL、DeepSeek |
-| `frontend_smoke.js` | 前端全部视图冒烟 | 运行中的服务、Node |
+| `frontend_smoke.js` | 前端全部视图冒烟，含「本体能力」7 个标签页 | 运行中的服务、Node |
 | `demo_walkthrough.py` | 分角色演示自检 | 运行中的服务 |
 
 
@@ -86,6 +90,9 @@ OffshoreWindOnMAgent/
 - 工具参数的本体类型标注与本体路由
 - 外部系统对齐映射、PROV-O 血缘导出、本体版本生命周期
 - 工单频次平滑折算进原因先验
+- RDF / SHACL 示范：把知识层导出为 RDF，用 SHACL 形状校验整张图（`python3 manage.py rdf validate`），仅供示范，不参与运行时
+
+以上能力在前端左侧导航「🧬 本体能力」中以 7 个标签页展示，接口在 `/api/v1/ontology/*`。
 
 详见 [`docs/本体应用.md`](docs/本体应用.md) 与 [`code/README.md`](code/README.md)。
 
@@ -100,14 +107,14 @@ python3 manage.py check        # 检查 PostgreSQL 与 DeepSeek 连通
 python3 manage.py serve        # 首次启动自动建库建表并写入初始化数据，监听 :8000
 ```
 
-浏览器打开 <http://localhost:8000>，API 文档在 `/docs`。演示账号与角色说明见 [`code/README.md`](code/README.md)，分角色演示自检脚本为 `code/tests/demo_walkthrough.py`。
+浏览器打开 <http://localhost:8000>，API 文档在 `/docs`。演示账号与角色说明见 [`code/README.md`](code/README.md)，分角色演示手册见 [`code/DEMO.md`](code/DEMO.md)，自检脚本为 `code/tests/demo_walkthrough.py`。
 
 ## 测试
 
 ```bash
 cd code
 python3 -m pytest tests/test_unit.py tests/test_cq.py tests/test_patterns.py \
-                  tests/test_tools_route.py tests/test_governance.py -q
+                  tests/test_tools_route.py tests/test_governance.py tests/test_ontology_api.py tests/test_rdf.py -q
 ```
 
 端到端测试（`tests/test_e2e_api.py`）需先启动服务并连通真实的 PostgreSQL 与 DeepSeek。

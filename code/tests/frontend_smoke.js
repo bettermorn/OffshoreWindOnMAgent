@@ -35,7 +35,7 @@ process.on("unhandledRejection", e => errors.push("unhandledRejection: " + (e &&
   const login = await (await realFetch(BASE + "/api/v1/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: process.env.U || "approver1", password: "windom123" }) })).json();
   store["wom_token"] = login.token;
   // 暴露内部符号：将 const/let 顶层声明导出到 globalThis
-  const patched = code + "\n;globalThis.__app = { S, VIEWS, go, boot, NAV, api, woDetail, assetModal, traceModal, candModal, ingestModal, stepHtml };";
+  const patched = code + "\n;globalThis.__app = { S, VIEWS, go, boot, NAV, api, woDetail, assetModal, traceModal, candModal, ingestModal, stepHtml, ONTO, ONTO_TABS };";
   (0, eval)(patched);
   const A = globalThis.__app;
   await new Promise(r => setTimeout(r, 1500));   // 等 boot()
@@ -50,7 +50,16 @@ process.on("unhandledRejection", e => errors.push("unhandledRejection: " + (e &&
   try { await A.woDetail((await A.api("/workorders?limit=1"))[0].id); console.log("✓ woDetail"); } catch (e) { errors.push("woDetail: " + e.stack); }
   try { await A.assetModal("WT-023"); console.log("✓ assetModal"); } catch (e) { errors.push("assetModal: " + e.stack); }
   try { const t = await A.api("/agent/tasks?limit=1"); if (t[0]) { await A.traceModal(t[0].id); console.log("✓ traceModal"); } } catch (e) { errors.push("traceModal: " + e.stack); }
-  try { const c = await A.api("/knowledge/candidates?status=all"); if (c[0]) { A.candModal(c[0], () => { }); console.log("✓ candModal"); } } catch (e) { errors.push("candModal: " + e.message); }
+  // 本体能力：逐个标签页渲染并检查内容
+  const expect = { cq: "覆盖率", schema: "关系声明", safety: "作业限值", qual: "证书到期", tree: "部分—整体", gov: "本体版本", tools: "本体路由" };
+  for (const [tab] of A.ONTO_TABS) {
+    try { const box = makeEl(); const own = {}; box.querySelectorAll = () => [];
+      box.querySelector = sel => { if (!own[sel]) { own[sel] = makeEl(); own[sel].click = () => own[sel].onclick && own[sel].onclick(); own[sel].value = sel === "#qq" ? "climb" : sel === "#qa" ? "RefillTrOil" : sel === "#cs" ? "Cause" : sel === "#cr" ? "possible_cause" : sel === "#cd" ? "Cause" : sel === "#sw" ? "1.8" : sel === "#sd" ? "8" : sel === "#sv" ? "5" : sel === "#tr" ? "WT-023" : sel === "#tt" ? "Component" : sel === "#rt" ? "WT-023 齿轮箱温高" : ""; } return own[sel]; };
+      await A.ONTO[tab](box); const h = box._html;
+      if (!h.includes(expect[tab])) errors.push(`onto ${tab}: 缺少“${expect[tab]}”`); else console.log("✓ onto tab", tab.padEnd(7), "html=" + h.length);
+    } catch (e) { errors.push(`onto ${tab}: ${e.stack}`); }
+  }
+  try { if (A.S.user.perms.some(p => ["*", "knowledge:review"].includes(p))) { const c = await A.api("/knowledge/candidates?status=all"); if (c[0]) { A.candModal(c[0], () => { }); console.log("✓ candModal"); } } else console.log("skip candModal (no perm)"); } catch (e) { errors.push("candModal: " + e.message); }
   if (errors.length) { console.log("\n❌ 前端错误:"); errors.forEach(e => console.log(" -", e.split("\n").slice(0, 4).join("\n   "))); process.exit(1); }
   console.log("\n✅ 前端冒烟通过");
   process.exit(0);

@@ -1,0 +1,235 @@
+"""本体能力 API（docs/本体应用.md 第 6 节在前端的入口），路径前缀 /api/v1/ontology。
+
+只读接口登录即可访问；涉及具体资产的查询按风场做 ABAC 校验；会写库的操作须 approve:L3 权限。
+"""
+from __future__ import annotations
+
+import datetime as dt
+from typing import Any, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+
+from .. import cq, db, ontology as ont, security
+from ..agents import nlu
+from ..services import kg, ontology_gov as gov
+from ..tools import defs  # noqa: F401  触发工具注册
+from ..tools.registry import PermissionDenied, registry
+
+router = APIRouter(prefix="/api/v1/ontology", tags=["ontology"])
+UTC = dt.timezone.utc
+
+
+def J(o: Any) -> JSONResponse:
+    return JSONResponse(jsonable_encoder(o, custom_encoder={dt.datetime: lambda d: d.isoformat()}))
+
+
+def current(request: Request) -> security.Principal:
+    h = request.headers.get("authorization", "")
+    token = h[7:] if h.lower().startswith("bearer ") else request.query_params.get("access_token", "")
+    if not token:
+        raise security.AuthError("未登录")
+    return security.principal_from_token(token)
+
+
+def need_l3(p: security.Principal = Depends(current)) -> security.Principal:
+    if not p.can("approve:L3"):
+        raise PermissionDenied(f"当前角色({p.role})缺少权限 approve:L3")
+    return p
+
+
+def _asset_guard(p: security.Principal, code: str) -> str:
+    """台账中的资产/风场按所属风场做 ABAC 校验；非台账实体不校验。"""
+    row = db.q1("SELECT f.code FROM assets a JOIN wind_farms f ON f.id=a.farm_id WHERE a.code=%s", (code,))
+    if row is None:
+        row = db.q1("SELECT code FROM wind_farms WHERE code=%s", (code,))
+    if row and not p.can_farm(row["code"]):
+        raise PermissionDenied(f"无权访问风场 {row['code']}")
+    return code
+
+
+def _typed_params(model: type[BaseModel]) -> list[dict]:
+    out = []
+    for name, spec in model.model_json_schema().get("properties", {}).items():
+        for alt in [spec, *spec.get("anyOf", [])]:
+            if "x-ontology-type" in alt:
+                out.append({"param": name, "ontology_type": alt["x-ontology-type"], "allowed": alt.get("x-allowed", [])})
+                break
+    return out
+
+
+# ------------------------------------------------------------------ 总览
+@router.get("/summary")
+def summary(p: security.Principal = Depends(current)):
+    ver = gov.current()
+    return J({
+        "entity_types": len(ont.ENTITY_TYPES), "relation_types": len(ont.RELATION_SPEC),
+        "cq_total": len(cq.CQS), "version": ver["version"] if ver else None,
+        "conflict_rate": kg.conflict_rate(), "violations": dict(kg.VIOLATIONS),
+        "typed_tools": sum(1 for t in registry.tools.values() if _typed_params(t.model)),
+        "tools": len(registry.tools),
+    })
+
+
+# ------------------------------------------------------------------ 1 能力问句
+@router.get("/cq")
+def cq_run(p: security.Principal = Depends(current)):
+    return J(cq.run_all())
+
+
+# ------------------------------------------------------------------ 2 本体类型约束
+class CheckReq(BaseModel):
+    src_type: str = Field(..., max_length=40)
+    rel: str = Field(..., max_length=40)
+    dst_type: str = Field(..., max_length=40)
+
+
+@router.get("/schema")
+def schema(p: security.Principal = Depends(current)):
+    return J({"entity_types": ont.ENTITY_TYPES, "transitive": sorted(ont.TRANSITIVE_RELATIONS),
+              "relations": [{"rel": k, "name": v[0], "src": sorted(v[1]), "dst": sorted(v[2])} for k, v in ont.RELATION_SPEC.items()],
+              "conflict_rate": kg.conflict_rate(), "violations": dict(kg.VIOLATIONS)})
+
+
+@router.post("/check-relation")
+def check_relation(req: CheckReq, p: security.Principal = Depends(current)):
+    msg = ont.check_relation(req.src_type, req.rel, req.dst_type)
+    return J({"ok": msg is None, "reason": msg})
+
+
+# ------------------------------------------------------------------ 3 作业限值
+@router.get("/safety-limits")
+def safety_limits(p: security.Principal = Depends(current)):
+    return J({"limits": ont.SAFETY_LIMITS, "l3_keywords": ont.L3_KEYWORDS})
+
+
+@router.get("/safety-check")
+def safety_check(needs: str, wave: Optional[float] = None, wind: Optional[float] = None, visibility_km: Optional[float] = None,
+                 p: security.Principal = Depends(current)):
+    lst = [n for n in needs.split(",") if n]
+    bad = [n for n in lst if n not in ont.SAFETY_LIMITS]
+    if not lst or bad:
+        raise HTTPException(400, f"作业类型无效{bad or ''}，可选 {list(ont.SAFETY_LIMITS)}")
+    v = ont.safety_violations(lst, wave, wind, visibility_km)
+    return J({"needs": lst, "allowed": not v, "violations": v})
+
+
+# ------------------------------------------------------------------ 4 资质与证书有效期
+@router.get("/qualifications")
+def qualifications(qual: Optional[str] = None, action: Optional[str] = None, on_date: Optional[str] = None,
+                   p: security.Principal = Depends(current)):
+    try:
+        when = dt.datetime.fromisoformat(on_date).replace(tzinfo=UTC) if on_date else None
+    except ValueError:
+        raise HTTPException(400, "on_date 格式应为 YYYY-MM-DD")
+    if action:
+        return J(kg.who_can_perform(action, when))
+    if qual:
+        if qual not in kg._QUAL_NAME:
+            raise HTTPException(400, f"未知资质 {qual}，可选 {list(kg._QUAL_NAME)}")
+        return J(kg.qualified_people(qual, when))
+    return J({"qualifications": kg._QUAL_NAME,
+              "actions": sorted({a["key"] for f in ont.FAULTS.values() for c in f["causes"] for a in c["actions"]})})
+
+
+# ------------------------------------------------------------------ 5 部件递归与事件时间线
+@router.get("/descendants")
+def descendants(root: str, types: Optional[str] = None, min_alarm_level: Optional[int] = None, limit: int = 300,
+                p: security.Principal = Depends(current)):
+    _asset_guard(p, root)
+    rows = kg.descendants(root, types.split(",") if types else None, min_alarm_level, limit=2000)
+    return J({"root": root, "total": len(rows), "items": rows[:max(1, min(limit, 1000))]})
+
+
+@router.get("/timeline")
+def timeline(asset: str, days: int = 30, kinds: Optional[str] = None, limit: int = 50, p: security.Principal = Depends(current)):
+    _asset_guard(p, asset)
+    return J({"asset": asset, "items": kg.timeline(asset, max(1, min(days, 365)), kinds.split(",") if kinds else None, max(1, min(limit, 200)))})
+
+
+@router.post("/sync")
+def sync(p: security.Principal = Depends(need_l3)):
+    return J({**kg.sync_people(), **kg.sync_events(30)})
+
+
+# ------------------------------------------------------------------ 6 对齐 / 血缘 / 版本
+@router.get("/mappings")
+def mappings(ext_system: Optional[str] = None, unmapped: Optional[str] = None, p: security.Principal = Depends(current)):
+    rows = db.q("SELECT * FROM ontology_mappings WHERE (%s::text IS NULL OR ext_system=%s) ORDER BY ext_system, ext_code", (ext_system, ext_system))
+    out: dict = {"items": rows, "total": len(rows)}
+    if unmapped and ext_system:
+        out["unmapped"] = gov.unmapped(ext_system, [c.strip() for c in unmapped.split(",") if c.strip()])
+    return J(out)
+
+
+@router.post("/mappings/seed")
+def seed_mappings(p: security.Principal = Depends(need_l3)):
+    return J(gov.seed_default_mappings())
+
+
+@router.get("/provenance")
+def provenance(limit: int = 20, source_type: Optional[str] = None, p: security.Principal = Depends(current)):
+    return J(gov.export_prov(max(1, min(limit, 200)), source_type))
+
+
+@router.get("/versions")
+def versions(p: security.Principal = Depends(current)):
+    return J({"items": db.q("SELECT * FROM ontology_versions ORDER BY id DESC"), "drift": gov.drift(), "current": gov.current()})
+
+
+class ProposeReq(BaseModel):
+    version: str = Field(..., min_length=2, max_length=40)
+    changes: list[str] = Field(default_factory=list, max_length=50)
+
+
+class ReviewReq(BaseModel):
+    decision: str = Field(..., pattern="^(approve|reject)$")
+    reason: str = Field("", max_length=300)
+
+
+@router.post("/versions")
+def propose(req: ProposeReq, p: security.Principal = Depends(need_l3)):
+    return J(gov.propose(req.version, p.username, req.changes))
+
+
+@router.post("/versions/{version}/submit")
+def submit(version: str, p: security.Principal = Depends(need_l3)):
+    return J(gov.submit_review(version))
+
+
+@router.post("/versions/{version}/review")
+def review(version: str, req: ReviewReq, p: security.Principal = Depends(need_l3)):
+    if req.decision == "approve":
+        return J(gov.approve(version, p.username))
+    return J(gov.reject(version, p.username, req.reason or "评审驳回"))
+
+
+@router.post("/versions/{version}/deprecate")
+def deprecate(version: str, p: security.Principal = Depends(need_l3)):
+    return J(gov.deprecate(version))
+
+
+# ------------------------------------------------------------------ 7 工具参数本体类型与本体路由
+@router.get("/tools")
+def tools(p: security.Principal = Depends(current)):
+    out = [{"name": t.name, "desc": t.desc, "mode": t.mode, "typed_params": _typed_params(t.model)} for t in registry.tools.values()]
+    out.sort(key=lambda x: (not x["typed_params"], x["name"]))
+    return J({"tools": out, "typed": sum(1 for x in out if x["typed_params"])})
+
+
+class RouteReq(BaseModel):
+    text: str = Field(..., min_length=1, max_length=500)
+
+
+@router.post("/route")
+def route(req: RouteReq, p: security.Principal = Depends(current)):
+    assets, missing = nlu.extract_assets(req.text)
+    for a in assets:
+        _asset_guard(p, a)
+    comp = nlu.extract_component(req.text)
+    fault = nlu.resolve_fault(req.text, comp)
+    intent = nlu.classify_intent(req.text, bool(assets), use_llm=False)
+    return J({"intent": intent["intent"], "assets": assets, "missing_assets": missing,
+              "ontology": nlu.ontology_route(req.text, assets, comp, fault)})

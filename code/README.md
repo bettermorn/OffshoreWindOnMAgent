@@ -62,7 +62,7 @@ code/
 | 知识图谱：时态、版本、溯源、约束校验 | PostgreSQL `kg_entities/kg_relations`（`valid_from/valid_to/source/version/confidence/status`），递归多跳查询；部件更换保留履历；规程新版本使旧引用失效；**写入时按 `ontology.RELATION_SPEC` 校验关系起点/终点类型**（`kg.OntologyViolation`，`kg.conflict_rate()` 给出刚性约束冲突率） |
 | LLM 抽取 + 5 层校验 | `services/knowledge_eng.py`：Schema → 术语归一化 → 图谱约束 → 台账/工单交叉验证 → 专家审核；LLM 输出不直接入图 |
 | 总控 + 专业 Agent | `agents/orchestrator.py`；工具白名单见 `tools/defs.py`（总控无任何业务工具） |
-| 状态机 / Checkpoint / HITL | `agent_tasks` 状态流转、`agent_checkpoints`、`WaitingApproval`；暂停/终止/恢复/回滚 |
+| 状态机 / Checkpoint / HITL | `agent_tasks` 状态流转、`agent_checkpoints`（快照入库用于追溯；恢复时从头重跑，见「记忆功能在代码里的位置」）、`WaitingApproval`；暂停/终止/恢复/回滚 |
 | 风险分级 L0–L4 | `security.classify_task_risk`；L3 仅提示，工单需作业票 + 两名不同审批人；L4 低置信转人工 |
 | 多级预警、紧急工单、30min 响应 | `services/rules.py`、`workorders.py`；≥二级自动紧急工单，响应时长计入 KPI，超时升级通知 |
 | 实时/历史双时序库、边缘 72h 缓存 | `ts_realtime`/`ts_history` + 归档作业；`edge/node.py` 断链缓存、优先级补传、校验和幂等 |
@@ -70,6 +70,42 @@ code/
 | 持续改进闭环 | `services/improve.py`：反馈收集 → RCA → 参数校准 → 黄金集门禁（≥85%）→ 灰度/全量，≤30 天周期 |
 | 审计与追溯 | `audit_log` 哈希链 + 触发器禁止 UPDATE/DELETE；`/audit/verify` 校验 |
 | 规范指标达标表 | `/api/v1/kpi/compliance` 与「报表中心」 |
+
+## 记忆功能在代码里的位置
+
+项目没有独立的 `memory` 模块，记忆分散在三处：任务级短时记忆、知识级长期记忆，以及过程记录。
+
+### 1. 任务级短时记忆
+
+`windom/agents/orchestrator.py`
+
+| 位置 | 作用 |
+| --- | --- |
+| `TaskRunner.__init__` | `self.state: dict[str, Any] = {}` 是任务执行期间的工作记忆，各 Agent 的中间结果都写在这里，如 `run_agent()` 里的 `self.state[f"{agent.name}.{fn}"] = res`、`perceive()` 里存入感知结果 |
+| `TaskRunner.checkpoint()` | 每完成一个节点把 `self.state` 快照写入 `agent_checkpoints`；超过 200 KB 时只保留键与摘要 |
+| `create_task()` | 把用户输入存进 `agent_tasks.state` 的 `input` 字段 |
+
+表结构见 `windom/schema.sql` 的 `agent_tasks.state` 与 `agent_checkpoints`。
+
+### 2. 知识级长期记忆
+
+- **知识图谱** `services/kg.py`：故障因果、设备结构、部件履历；诊断模型从这里读原因先验与特征签名。
+- **文档记忆** `services/documents.py`：规程切分入库，`search()` 做向量 + BM25 混合检索，是 GraphRAG 的取数入口。
+- **历史案例**：`kg.similar_cases()` 读 `work_orders`，作为诊断的相似案例记忆。
+- **术语词表** `services/terms.py`：归一化词表，`learn_synonym()` 把现场新说法学进去。
+- **写回**：`services/settle.py`（工单关闭后回流）、`services/knowledge_eng.py`（抽取审核后入图），即“越用越准”的闭环。
+
+### 3. 过程记录
+
+`agent_events` 存全部执行事件（`TaskRunner.emit()`），`audit_log` 存哈希链审计。二者是过程记录而非严格意义的记忆，但 `/audit/traces/{task_id}` 会回放它们。
+
+### 已知缺口
+
+- **没有多轮对话记忆**：`api/app.py` 的 `TaskReq` 只有 `query`，无 session/history 字段，前端 `ask()` 也不回传历史。每次提问都是独立任务，聊天窗口里的上下文只存在于浏览器页面上。
+- **检查点只写不读**：代码中只有 `db.insert("agent_checkpoints", ...)`，没有任何读取；`/audit/traces` 只返回 step/node/时间，不返回 state。
+- **“以检查点恢复”实际是重跑**：`takeover(action="resume")` 删除事件后从原始输入重新执行；`TaskRunner.__init__` 不会从 `agent_checkpoints` 装载状态，`agent_tasks.state` 除创建时外从未更新，暂停再恢复会丢失已完成的中间步骤。
+
+最小改法：给 `create_task` 增加 `thread_id`；`TaskRunner.__init__` 从最近一条 `agent_checkpoints` 装载 `state`；`run()` 里把检查点结果与 `payload` 合并。
 
 ## 与设计文档的差异（诚实说明）
 

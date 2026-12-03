@@ -107,7 +107,7 @@ code/
 
 最小改法：给 `create_task` 增加 `thread_id`；`TaskRunner.__init__` 从最近一条 `agent_checkpoints` 装载 `state`；`run()` 里把检查点结果与 `payload` 合并。
 
-## 与设计文档的差异（诚实说明）
+## 与设计文档的差异（事实说明）
 
 以下按文档选型需外部基础设施，本实现用可直接运行的等价方案替代，接口已隔离，可平滑替换：
 

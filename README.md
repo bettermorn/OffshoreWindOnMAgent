@@ -29,7 +29,8 @@ OffshoreWindOnMAgent/
     ├── DEMO.md                    # 分角色演示手册（9 幕，约 30 分钟）
     ├── manage.py                  # 管理入口：initdb / seed / serve / check / inject / restock / reset
     ├── requirements.txt           # Python 依赖
-    ├── config.env                 # 本地配置：DeepSeek 密钥、数据库参数（含敏感信息，不要提交）
+    ├── config.env                 # 本地配置：密钥与数据库参数（已由 .gitignore 排除，不要提交）
+    ├── config.env.example         # 配置模板：复制为 config.env 后填写真实值
     ├── data/                      # 运行期数据：边缘节点本地缓存（SQLite），无需手工维护
     ├── web/                       # 单页前端（无需构建）
     │   ├── index.html
@@ -119,7 +120,7 @@ OffshoreWindOnMAgent/
 
 ## 快速开始
 
-前置：Python 3.10+，本机 PostgreSQL，`code/config.env` 中配置 `DEEPSEEK_API_KEY`（可由 `config.env.bak` 复制得到）。
+前置：Python 3.10+，本机 PostgreSQL。先把 `code/config.env.example` 复制为 `code/config.env`，填入 `DEEPSEEK_API_KEY` 与数据库参数（`config.env` 已在 `.gitignore` 中，不会被提交）。
 
 ```bash
 cd code
@@ -144,5 +145,5 @@ python3 scripts/check_ontology.py     # 本体自检：SHACL + 6 条 CQ，独立
 ## 注意事项
 
 - `manage.py reset` 会清空 `windom_agent` 库，仅用于开发。
-- 生产使用前请修改 `WINDOM_JWT_SECRET` 与演示账号密码，并将 `config.env` 移出版本库。
+- 生产使用前请修改 `WINDOM_JWT_SECRET` 与演示账号密码。`code/config.env` 已在 `.gitignore` 中排除，若曾被提交过，请轮换其中的密钥。
 - 部分外部基础设施（Neo4j、Milvus、TDengine、Kafka 等）用 PostgreSQL 与自研最小实现替代，差异说明见 [`code/README.md`](code/README.md)。

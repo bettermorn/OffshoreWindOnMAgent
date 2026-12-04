@@ -328,7 +328,7 @@ PostgreSQL 默认只监听 `localhost`，与应用同机时保持默认。数据
 
 - [ ] `/etc/windom/windom.env` 已创建，权限 `640`，属主 `root:windom`
 - [ ] `DEEPSEEK_API_KEY` 有效，且服务器可访问 `DEEPSEEK_BASE_URL`（`curl -sI https://api.deepseek.com`）
-- [ ] 密钥来自安全存储，**未提交到代码仓库**。`code/config.env` 里有明文密钥，**必须确认已被版本库排除**；本项目目录当前没有 `.gitignore`，上线前补上（至少包含 `config.env`、`data/`、`.venv/`、`__pycache__/`）。已泄露的密钥必须轮换
+- [ ] 密钥来自安全存储，**未提交到代码仓库**。`code/config.env` 里有明文密钥，**必须确认已被版本库排除**；仓库 `.gitignore` 已排除 `code/config.env`、`code/data/`、`__pycache__/` 等，模板为 `code/config.env.example`。提交前用 `git status` 复核一次，确认没有 `.env` 被暂存。已泄露的密钥必须轮换
 - [ ] `code/config.env` 中与本系统无关的密钥（SerpAPI、Bocha、DashScope、Pinecone、Azure 等）**不带到生产**；生产只使用 `/etc/windom/windom.env`
 - [ ] **`WINDOM_JWT_SECRET` 已改为随机串**。默认值是公开写在代码里的，不改等于任何人都能伪造登录令牌
 - [ ] 数据库连接使用 `windom_app` 低权限角色，不是 `postgres`

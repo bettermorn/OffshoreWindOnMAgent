@@ -5,7 +5,7 @@
 
 ## 快速开始
 
-前置：Python 3.10+，本机 PostgreSQL（默认 `localhost:5432`，用户 `postgres`），`config.env` 中已配置 `DEEPSEEK_API_KEY`。
+前置：Python 3.10+，本机 PostgreSQL（默认 `localhost:5432`，用户 `postgres`）。先 `cp config.env.example config.env`，在其中填写 `DEEPSEEK_API_KEY`。
 
 ```bash
 cd code
@@ -38,7 +38,8 @@ python3 manage.py serve        # 首次启动自动建库(windom_agent)/建表/�
 code/
 ├── manage.py                  # 管理入口: initdb/seed/serve/check/inject/restock/reset
 ├── DEMO.md                    # 分角色演示手册
-├── config.env                 # 密钥与数据库配置
+├── config.env                 # 本地配置：密钥与数据库参数（已在 .gitignore，不要提交）
+├── config.env.example         # 配置模板：复制为 config.env 后填写真实值
 ├── windom/
 │   ├── config.py db.py schema.sql   # 配置 / PostgreSQL 访问层 / 数据模型
 │   ├── ontology.py seed*.py         # 本体与故障因果知识 / 初始化数据
@@ -267,4 +268,4 @@ node tests/frontend_smoke.js                            # 前端全部视图冒�
 
 - Agent **没有任何向 SCADA 写控制指令的工具**；停机/降负荷/改参数等 L3 操作只给提示。
 - `reset` 命令会清空 `windom_agent` 库，仅用于开发。
-- 生产使用前请修改 `WINDOM_JWT_SECRET` 与演示账号密码（`WINDOM_DEMO_PASSWORD`），并将 `config.env` 移出版本库。
+- 生产使用前请修改 `WINDOM_JWT_SECRET` 与演示账号密码（`WINDOM_DEMO_PASSWORD`）。`config.env` 已在仓库 `.gitignore` 中排除，模板为 `config.env.example`，不要把真实密钥写进模板。

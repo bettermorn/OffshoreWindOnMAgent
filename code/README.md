@@ -52,6 +52,8 @@ code/
 │   ├── jobs.py                      # 后台作业（Temporal 的单机等价实现）
 │   └── api/                         # FastAPI: REST + SSE + WebSocket（app.py）；本体能力接口（ontology_api.py）
 ├── web/                             # 单页前端（无需构建）
+├── ontology/                        # 赛道 A 本体示范：OWL 2 / SHACL / SPARQL（见下文）
+├── scripts/                         # 本体自检脚本 check_ontology.py
 └── tests/                           # 单元 / API 端到端 / 前端冒烟
 ```
 
@@ -180,6 +182,73 @@ python3 manage.py rdf export data json-ld        # 导出图谱实例（JSON-LD�
 
 这只是示范：没有把 SHACL 接入写入流程，也没有 SPARQL 端点或三元组库，数据每次从 PostgreSQL 现导出。依赖是可选的，未安装时 `manage.py rdf` 会给出安装提示，前端页面和 `/rdf/*` 接口会降级（页面显示安装提示，接口返回 503），`tests/test_rdf.py` 自动跳过，主系统不受影响。
 
+## 赛道 A 本体示范（依据 `docs/oa/OA-CQ-v0.1.md`）
+
+上一节是从运行库**现导出**再校验；这一节是**手写的最小概念层**，只覆盖 `docs/oa/` 定稿的 6 条能力问句，用标准 OWL 2 + SHACL + SPARQL 表达，可作为"一个故障族的本体该怎么写"的样板。
+
+```
+ontology/
+├── ontology.ttl       # 最小概念层：7 类、5 对象属性、7 数据属性，全部带中文 label/comment
+├── shapes.ttl         # 6 个 SHACL 形状：必填、数量、类型、取值格式
+├── data.ttl           # 齿轮箱故障族实例：4 原因、8 检查项、4 措施、4 备件、1 规程、3 作业类型
+└── queries.rq         # 6 条 CQ 查询，标 CQ 编号与预期命中行数
+scripts/
+└── check_ontology.py  # SHACL 校验 + 逐条执行 CQ，打印命中行数
+```
+
+### 概念层只留 CQ 触及的 7 个类
+
+| 类 | 中文名 | 服务的 CQ |
+| --- | --- | --- |
+| `Fault` | 故障 | 01 |
+| `Cause` | 可能原因 | 01、02、03 |
+| `CheckItem` | 检查项 | 02 |
+| `Action` | 处置措施 | 03、04、05 |
+| `SparePart` | 备件 | 03、05 |
+| `Document` | 规程文档 | 04 |
+| `WorkType` | 作业类型 | 06 |
+
+对象属性：`possibleCause`（Fault→Cause）、`hasCheckItem`（Cause→CheckItem）、`hasRemedy`（Cause→Action）、`needsPart`（Action→SparePart）、`citesDocument`（Action→Document）。数据属性：`citesSection`、`partCode`、`stockQuantity`、`leadTimeDays`、`documentNumber`、`ruleId`、`maxWaveHeightMetre`。
+
+**刻意不建的类**（理由写在 `ontology.ttl` 文件头）：`Component`/`ComponentClass`（没有 CQ 要求按设备定位）、`Person`/`Role`/`Qualification`（只服务黄金集 G07 与路线图 V2，不属本批 CQ）、`WorkOrder`/`Case`/`Approval`（流程对象）、`CoolerFilter`/`OilFilter`（冲突矩阵第 1 条要求拆开，但二者是备件实例差异，不需要建类）。
+
+### 运行
+
+```bash
+python3 scripts/check_ontology.py            # 校验 + 跑全部 CQ，退出码 0/1/2 可接 CI
+python3 scripts/check_ontology.py -v         # 附每条 CQ 的前 3 行结果
+python3 scripts/check_ontology.py --query CQ-05
+```
+
+当前结果：形状全部合规，`CQ-01` 4 行、`CQ-02` 8 行、`CQ-03` 1 行、`CQ-04` 1 行、`CQ-05` 1 行、`CQ-06` 1 行，覆盖率 6/6。
+
+预期行数写在 `queries.rq` 的 `# === CQ-01 === expect: 4` 标记里，与查询挨着，改数据时不容易忘记同步。
+
+### 设计取舍
+
+- **CQ-06 与源文档有意偏离**：`OA-CQ-v0.1.md` 写的是"走规则，不走 SPARQL"。为满足"每条 CQ 一条查询"，这里把浪高限值建模为 `WorkType.maxWaveHeightMetre`，限值本身因此也能被 SHACL 校验，而不是散落在代码里。偏离理由写在 `queries.rq` 文件头，评审时会被问到。
+- **章节号用数据属性而非建 `Section` 类**：`Action.citesSection` 比 `Action→Document→Section` 少两跳，代价是表达不了"同一措施引用同一文档的两节"。当前数据没有这种情况，`shapes.ttl` 也未限制为单值。
+- **属性名比 OA 文档略作调整**：`check`/`remedy`/`cites` 改为 `hasCheckItem`/`hasRemedy`/`citesDocument`，语义不变，避免与 Python 内置名混淆。
+- **同义词用 `skos:altLabel`**：落实冲突矩阵第 2 条"保留标准名、其余登记为同义词"，不另建节点。
+
+### 约束确实咬得住（反向验证）
+
+"全部通过"也可能是约束形同虚设，所以拿 5 个被破坏的数据副本跑过：
+
+| 破坏 | 拦截结果 |
+| --- | --- |
+| 删掉某原因的处置措施 | `MinCountConstraintComponent`，且 CQ-03 变 0 行 |
+| 库存改成 −1 | `MinInclusiveConstraintComponent`，且 CQ-05 变 0 行 |
+| 备件编号改成 `X-1` | `PatternConstraintComponent`（此类错误查询仍能返回结果，只能靠形状把关） |
+| 删掉故障的全部原因 | `MinCountConstraintComponent`，且 CQ-01、CQ-02 均 0 行 |
+| 多插一个原因 | 形状合法，但行数与 `expect` 不符 → 退出码 1 |
+
+### 边界
+
+- 这是示范用的最小本体，与 `windom/ontology.py`（运行时全量 23 类实体、22 种关系）同源但更小，两者**没有自动一致性检查**；改了 Python 侧不会同步到这里。
+- 没有接入运行时：Agent 的检索、诊断、派单都不读这四个文件，`ontology.ttl` 目前只服务于自检与教学。
+- `data.ttl` 是手写快照（备件库存等取自种子数据某一时点），不随时间变化。
+
 ## 测试
 
 ```bash
@@ -188,6 +257,7 @@ python3 -m pytest tests/test_cq.py tests/test_patterns.py -q   # 10 项：CQ 回
 python3 -m pytest tests/test_tools_route.py tests/test_governance.py -q   # 11 项：工具参数本体类型与路由、freq 先验/对齐/血缘/版本
 python3 -m pytest tests/test_ontology_api.py -q         # 12 项：本体 API（返回、权限、风场 ABAC、版本流程、RDF 接口及依赖缺失降级），无需启动服务
 python3 -m pytest tests/test_rdf.py -q                  # 16 项：RDF 导出与 SHACL 校验示范（需 rdflib、pyshacl，未安装则跳过）
+python3 scripts/check_ontology.py                       # 赛道 A 本体自检：SHACL + 6 条 CQ（独立于 pytest，退出码可接 CI）
 python3 manage.py serve &                               # 另开终端
 python3 -m pytest tests/test_e2e_api.py -q              # 19 项端到端（真实 PostgreSQL + DeepSeek）
 node tests/frontend_smoke.js                            # 前端全部视图冒烟（含本体能力 8 个标签页）

@@ -1,0 +1,116 @@
+@prefix sh:   <http://www.w3.org/ns/shacl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix wind: <https://windom.local/ontology#> .
+
+# =============================================================================
+# SHACL 约束：把 ontology.ttl 里「应该成立」但 OWL 表达不了或表达不足的规则写成可执行形状
+#
+# 覆盖两类：
+#   1) 数量与必填——OWL 的 minCardinality 可以写，但推理器不做校验；这里做硬校验
+#   2) 取值格式——OWL 2 表达不了「SP- 加三位数字」，只有 SHACL 能做
+#
+# 与 CQ 的关系：形状不过，说明某条 CQ 的答案会缺项或失真。例如 ActionShape
+# 不过，CQ-04 就查不到依据；SparePartShape 不过，CQ-05 的库存判断不可信。
+# =============================================================================
+
+wind:FaultShape a sh:NodeShape ;
+    rdfs:label "故障形状"@zh ;
+    sh:targetClass wind:Fault ;
+    sh:property [
+        sh:path wind:possibleCause ;
+        sh:minCount 1 ;
+        sh:class wind:Cause ;
+        sh:message "每个故障至少要有一个可能原因，且原因必须是 Cause 类型（否则 CQ-01 无答案）"@zh
+    ] .
+
+wind:CauseShape a sh:NodeShape ;
+    rdfs:label "原因形状"@zh ;
+    sh:targetClass wind:Cause ;
+    sh:property [
+        sh:path wind:hasCheckItem ;
+        sh:minCount 1 ;
+        sh:class wind:CheckItem ;
+        sh:message "每个原因至少要有一个检查项，且必须是 CheckItem 类型（否则 CQ-02 出现空答案）"@zh
+    ] ;
+    sh:property [
+        sh:path wind:hasRemedy ;
+        sh:minCount 1 ;
+        sh:class wind:Action ;
+        sh:message "每个原因至少要有一个处置措施，且必须是 Action 类型（否则 CQ-03 无路径可达备件）"@zh
+    ] .
+
+wind:ActionShape a sh:NodeShape ;
+    rdfs:label "措施形状"@zh ;
+    sh:targetClass wind:Action ;
+    sh:property [
+        sh:path wind:citesDocument ;
+        sh:minCount 1 ;
+        sh:class wind:Document ;
+        sh:message "每个措施至少要引用一份规程，且必须是 Document 类型（否则 CQ-04 无法给出依据）"@zh
+    ] ;
+    sh:property [
+        sh:path wind:citesSection ;
+        sh:minCount 1 ;
+        sh:datatype xsd:string ;
+        sh:minLength 1 ;
+        sh:message "引用规程时必须给出章节号（CQ-04 要求精确到节）"@zh
+    ] .
+
+wind:SparePartShape a sh:NodeShape ;
+    rdfs:label "备件形状"@zh ;
+    sh:targetClass wind:SparePart ;
+    sh:property [
+        sh:path wind:partCode ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:pattern "^SP-[0-9]{3}$" ;
+        sh:message "备件必须有且只有一个编号，格式为 SP- 加三位数字（如 SP-008）"@zh
+    ] ;
+    sh:property [
+        sh:path wind:stockQuantity ;
+        sh:minCount 1 ;
+        sh:datatype xsd:integer ;
+        sh:minInclusive 0 ;
+        sh:message "备件必须给出非负整数库存（CQ-05 据此筛选库存为零的备件）"@zh
+    ] ;
+    sh:property [
+        sh:path wind:leadTimeDays ;
+        sh:minCount 1 ;
+        sh:datatype xsd:integer ;
+        sh:minInclusive 0 ;
+        sh:message "备件必须给出非负整数交期，缺货时才能判断要等多久（CQ-05 验收要求）"@zh
+    ] .
+
+wind:DocumentShape a sh:NodeShape ;
+    rdfs:label "规程形状"@zh ;
+    sh:targetClass wind:Document ;
+    sh:property [
+        sh:path wind:documentNumber ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:pattern "^WI-[A-Z]{2}-[0-9]{3}$" ;
+        sh:message "规程必须有且只有一个编号，格式为 WI- 加两位大写字母加三位数字（如 WI-GB-001）"@zh
+    ] .
+
+wind:WorkTypeShape a sh:NodeShape ;
+    rdfs:label "作业类型形状"@zh ;
+    sh:targetClass wind:WorkType ;
+    sh:property [
+        sh:path wind:ruleId ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:string ;
+        sh:pattern "^SAFE-.+-WAVE$" ;
+        sh:message "作业类型必须给出浪高规则编号，格式如 SAFE-climb-WAVE（CQ-06 要求返回编号）"@zh
+    ] ;
+    sh:property [
+        sh:path wind:maxWaveHeightMetre ;
+        sh:minCount 1 ;
+        sh:maxCount 1 ;
+        sh:datatype xsd:decimal ;
+        sh:minExclusive 0 ;
+        sh:message "作业类型必须给出大于 0 的浪高限值（单位米），否则 CQ-06 无法判定"@zh
+    ] .

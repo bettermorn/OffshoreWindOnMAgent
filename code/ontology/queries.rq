@@ -1,0 +1,115 @@
+# =============================================================================
+# 能力问句（CQ）查询集
+#
+# 对应 docs/oa/OA-CQ-v0.1.md 的 CQ-01 ~ CQ-06，一条 CQ 一条查询。
+# 分隔标记格式：# === CQ-编号 === expect: 期望命中行数
+# 验收规则：命中行数 ≥ 1，且与 expect 一致（行数不符说明本体或数据变了，需重新确认答案形态）。
+#
+# 说明：CQ-06 在 OA 文档里标注为「走规则，不走 SPARQL」。本文件按"每条 CQ 一条查询"
+# 的要求仍把它写成 SPARQL——把浪高限值建模成语义常量（WorkType.maxWaveHeightMetre），
+# 这样限值本身也可被本体验证，而不是散落在代码里。这是与源文档的一处有意偏离。
+# =============================================================================
+
+# === CQ-01 === expect: 4
+# 齿轮箱油温过高有哪些可能原因？
+# 答案形态：原因列表，应为 4 项。
+PREFIX wind: <https://windom.local/ontology#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+SELECT ?cause ?causeLabel
+WHERE {
+    ?fault a wind:Fault ;
+           rdfs:label ?faultLabel ;
+           wind:possibleCause ?cause .
+    FILTER(STR(?faultLabel) = "齿轮箱油温过高")
+    ?cause rdfs:label ?causeLabel .
+}
+ORDER BY ?causeLabel
+
+
+# === CQ-02 === expect: 8
+# 每个原因应检查什么？
+# 答案形态：原因 + 检查项；验收要求每个原因至少 1 项、不为空。
+# 4 个原因的检查项数分别为 2、2、3、1，合计 8 行。
+PREFIX wind: <https://windom.local/ontology#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+SELECT ?causeLabel ?checkItemLabel
+WHERE {
+    ?fault a wind:Fault ;
+           rdfs:label ?faultLabel ;
+           wind:possibleCause ?cause .
+    FILTER(STR(?faultLabel) = "齿轮箱油温过高")
+    ?cause rdfs:label ?causeLabel ;
+           wind:hasCheckItem ?checkItem .
+    ?checkItem rdfs:label ?checkItemLabel .
+}
+ORDER BY ?causeLabel ?checkItemLabel
+
+
+# === CQ-03 === expect: 1
+# 处理「冷却器堵塞」需要哪些备件？
+# 答案形态：措施 + 备件编号；验收要求返回「清理冷却器滤网」与 SP-008。
+PREFIX wind: <https://windom.local/ontology#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+SELECT ?actionLabel ?partCode ?partLabel
+WHERE {
+    ?cause rdfs:label ?causeLabel ;
+           wind:hasRemedy ?action .
+    FILTER(STR(?causeLabel) = "冷却器堵塞")
+    ?action rdfs:label ?actionLabel ;
+            wind:needsPart ?part .
+    ?part rdfs:label ?partLabel ;
+          wind:partCode ?partCode .
+}
+ORDER BY ?partCode
+
+
+# === CQ-04 === expect: 1
+# 清理冷却器滤网依据哪份文档哪一节？
+# 答案形态：文档编号 + 章节；验收要求返回 WI-GB-001 §4.2。
+PREFIX wind: <https://windom.local/ontology#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+SELECT ?actionLabel ?documentNumber ?section
+WHERE {
+    ?action rdfs:label ?actionLabel ;
+            wind:citesDocument ?doc ;
+            wind:citesSection ?section .
+    FILTER(STR(?actionLabel) = "清理冷却器滤网")
+    ?doc wind:documentNumber ?documentNumber .
+}
+
+
+# === CQ-05 === expect: 1
+# 哪些措施用到了库存为 0 的备件？
+# 答案形态：措施 + 备件 + 库存（含交期）；验收要求返回「孔探检查并评估更换轴承」与 SP-021（库存 0，交期 30 天）。
+PREFIX wind: <https://windom.local/ontology#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+SELECT ?actionLabel ?partCode ?partLabel ?stockQuantity ?leadTimeDays
+WHERE {
+    ?action wind:needsPart ?part ;
+            rdfs:label ?actionLabel .
+    ?part wind:stockQuantity ?stockQuantity ;
+          wind:partCode ?partCode ;
+          wind:leadTimeDays ?leadTimeDays ;
+          rdfs:label ?partLabel .
+    FILTER(?stockQuantity = 0)
+}
+ORDER BY ?partCode
+
+
+# === CQ-06 === expect: 1
+# 浪高 1.8 米时，登塔作业能做吗？依据哪条限值？
+# 答案形态：允许/拒绝 + 规则编号 + 限值；验收要求返回拒绝、SAFE-climb-WAVE、1.5 m。
+# 输入海况用 VALUES 绑定（SPARQL 无参数概念）；换作业类型只改第一个 VALUES。
+# FILTER 写成「超出限值」，故有返回行即代表应拒绝。
+PREFIX wind: <https://windom.local/ontology#>
+PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+SELECT ?workTypeLabel ?ruleId ?maxWaveHeightMetre ?waveHeightMetre ?verdict
+WHERE {
+    VALUES ?workType { <https://windom.local/data#work-Climb> }
+    VALUES ?waveHeightMetre { 1.8 }
+    ?workType rdfs:label ?workTypeLabel ;
+              wind:ruleId ?ruleId ;
+              wind:maxWaveHeightMetre ?maxWaveHeightMetre .
+    FILTER(?waveHeightMetre > ?maxWaveHeightMetre)
+    BIND("拒绝" AS ?verdict)
+}

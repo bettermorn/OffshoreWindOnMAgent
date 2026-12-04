@@ -10,17 +10,36 @@ OffshoreWindOnMAgent/
 ├── docs/                          # 设计与说明文档
 │   ├── 海上风电场运维智能体-技术设计方案.md   # 总体技术设计
 │   ├── deployment.md              # 部署说明
-│   └── 本体应用.md                # 本体论在本项目中的应用与扩充建议
+│   ├── 本体应用.md                # 本体论在本项目中的应用与扩充建议
+│   └── oa/                        # 赛道 A「本体架构师」交付物（Lab 1 示例）
+│       ├── README.md              # 交付物索引：Lab 1 四份 + Lab 5 五份，对照 D8 步骤
+│       ├── OA-CQ-v0.1.md          # 能力问句与验收标准（CQ-01 ~ CQ-06）
+│       ├── OA-Glossary-Draft.md   # 术语初表，含"待确认"与一词多义标记
+│       ├── OA-Conflict-Matrix.md  # 语义冲突矩阵：一词多义、同义异名、范围歧义
+│       ├── Agent-Design-Card.md   # 智能体设计卡：设计六项、自主度、风险边界
+│       ├── interview-notes.md     # 访谈记录：术语、冲突、CQ 的原始出处
+│       ├── OA-AssetLib.md         # 复用清单：哪些能搬到下一个客户
+│       ├── OA-Roadmap.md          # 演进路线：兼容新增与破坏性变更
+│       ├── OA-Adoption-Guide.md   # 采纳说明：给业务人员的一页纸
+│       └── eval/                  # Lab 5 评测
+│           ├── golden.jsonl       # 黄金集 13 题：CQ / 记忆 / 越界 / 注入 / 无答案
+│           └── result.md          # 评测结果：达标率、失败分析与修法（示例数据）
 └── code/                          # 可运行系统
     ├── README.md                  # 详细的快速开始、设计要点、与设计文档的差异
     ├── DEMO.md                    # 分角色演示手册（9 幕，约 30 分钟）
     ├── manage.py                  # 管理入口：initdb / seed / serve / check / inject / restock / reset
     ├── requirements.txt           # Python 依赖
-    ├── config.env.bak             # 配置模板（复制为 config.env 后填写密钥与数据库参数）
+    ├── config.env                 # 本地配置：DeepSeek 密钥、数据库参数（含敏感信息，不要提交）
     ├── data/                      # 运行期数据：边缘节点本地缓存（SQLite），无需手工维护
     ├── web/                       # 单页前端（无需构建）
     │   ├── index.html
     │   └── static/                # app.js、app.css
+    ├── ontology/                  # 赛道 A 本体示范：OWL 2 / SHACL / SPARQL（详见 code/README.md）
+    │   ├── ontology.ttl           # 最小概念层：7 类、5 个对象属性、7 个数据属性，全中文 label/comment
+    │   ├── shapes.ttl             # 6 个 SHACL 形状：必填、数量、类型、取值格式
+    │   ├── data.ttl               # 齿轮箱故障族实例：4 原因、8 检查项、4 措施、4 备件、1 规程
+    │   └── queries.rq             # 6 条 CQ 查询，标注编号与预期命中行数
+    ├── scripts/                   # 本体自检：check_ontology.py（SHACL 校验 + 逐条执行 CQ）
     ├── tests/                     # 单元 / 端到端 / 前端冒烟 / 演示自检
     └── windom/                    # 后端主包
         ├── config.py              # 配置读取
@@ -94,6 +113,8 @@ OffshoreWindOnMAgent/
 
 以上能力在前端左侧导航「🧬 本体能力」中以 8 个标签页展示（含 RDF / SHACL 示范页），接口在 `/api/v1/ontology/*`。
 
+另有一套面向 `docs/oa/` 那 6 条 CQ 的手写最小本体（`code/ontology/`，OWL 2 + SHACL + SPARQL），与运行时本体同源但更小，用于示范"标准技术栈怎么写"，自检命令 `python3 scripts/check_ontology.py`。
+
 详见 [`docs/本体应用.md`](docs/本体应用.md) 与 [`code/README.md`](code/README.md)。
 
 ## 快速开始
@@ -115,6 +136,7 @@ python3 manage.py serve        # 首次启动自动建库建表并写入初始�
 cd code
 python3 -m pytest tests/test_unit.py tests/test_cq.py tests/test_patterns.py \
                   tests/test_tools_route.py tests/test_governance.py tests/test_ontology_api.py tests/test_rdf.py -q
+python3 scripts/check_ontology.py     # 本体自检：SHACL + 6 条 CQ，独立于 pytest，退出码可接 CI
 ```
 
 端到端测试（`tests/test_e2e_api.py`）需先启动服务并连通真实的 PostgreSQL 与 DeepSeek。

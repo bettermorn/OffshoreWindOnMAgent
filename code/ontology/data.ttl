@@ -1,0 +1,169 @@
+@prefix wind: <https://windom.local/ontology#> .
+@prefix inst: <https://windom.local/data#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+
+# =============================================================================
+# 最小实例集：齿轮箱油温过高（赛道 A）
+#
+# 来源：code/windom/ontology.py 的 FAULTS["GearboxOilTempHigh"] 与 SPARE_PARTS。
+# 范围：4 个原因、8 个检查项、4 条措施、4 个备件、1 份规程、3 种作业类型。
+#
+# skos:altLabel 记录现场同义叫法，处理决定见 docs/oa/OA-Conflict-Matrix.md 第 2 条：
+# 保留标准名，其余登记为同义词，不另建节点。
+# =============================================================================
+
+inst:fault-GearboxOilTempHigh a wind:Fault ;
+    rdfs:label "齿轮箱油温过高"@zh ;
+    skos:altLabel "齿轮箱温高"@zh, "油温高"@zh, "GB 油温异常"@zh, "齿轮油温超限"@zh ;
+    rdfs:comment "现场阈值：75℃ 一级、85℃ 二级、95℃ 三级（规程 WI-GB-001 §4.2）。术语「油温高」在别的班组也指主变油温，本节点只表示齿轮箱。"@zh ;
+    wind:possibleCause inst:cause-CoolerClogged, inst:cause-OilShortage,
+                      inst:cause-BearingWear, inst:cause-OilDegraded .
+
+
+# ------------------------------ 原因 ------------------------------
+
+inst:cause-CoolerClogged a wind:Cause ;
+    rdfs:label "冷却器堵塞"@zh ;
+    skos:altLabel "冷却器积尘"@zh, "滤网堵塞"@zh ;
+    rdfs:comment "冷却器滤网与进风口积尘导致风量不足，油温随之上升。最常见的原因。"@zh ;
+    wind:hasCheckItem inst:check-CoolerFilterDust, inst:check-CoolerFanRunning ;
+    wind:hasRemedy inst:action-CleanFilter .
+
+inst:cause-OilShortage a wind:Cause ;
+    rdfs:label "润滑油不足"@zh ;
+    skos:altLabel "缺油"@zh, "油位低"@zh, "泄漏"@zh ;
+    rdfs:comment "油位偏低或管路渗漏导致换热不足。术语表标注「待确认」：漏油会导致缺油，但缺油不一定漏，本期按一个原因处理。"@zh ;
+    wind:hasCheckItem inst:check-OilLevelPressure, inst:check-LeakPoint ;
+    wind:hasRemedy inst:action-RefillOil .
+
+inst:cause-BearingWear a wind:Cause ;
+    rdfs:label "轴承磨损"@zh ;
+    skos:altLabel "齿轮/轴承磨损"@zh, "齿面磨损"@zh ;
+    rdfs:comment "规程 §5.1 写作「齿轮/轴承磨损」，未区分轴承损伤与齿面点蚀。冲突矩阵第 4 条列为待定，本期合并为一个原因。"@zh ;
+    wind:hasCheckItem inst:check-VibrationSpectrum, inst:check-OilDebris, inst:check-Borescope ;
+    wind:hasRemedy inst:action-InspectGearbox .
+
+inst:cause-OilDegraded a wind:Cause ;
+    rdfs:label "油品老化"@zh ;
+    skos:altLabel "润滑油变质"@zh, "油老化"@zh ;
+    rdfs:comment "油液粘度、酸值超标，换热与润滑能力同时下降（规程 §4.5）。"@zh ;
+    wind:hasCheckItem inst:check-OilLabTest ;
+    wind:hasRemedy inst:action-ChangeOil .
+
+
+# ----------------------------- 检查项 -----------------------------
+
+inst:check-CoolerFilterDust a wind:CheckItem ;
+    rdfs:label "冷却器滤网与进风口积尘"@zh .
+
+inst:check-CoolerFanRunning a wind:CheckItem ;
+    rdfs:label "冷却风扇运转状态"@zh .
+
+inst:check-OilLevelPressure a wind:CheckItem ;
+    rdfs:label "油位与油压"@zh .
+
+inst:check-LeakPoint a wind:CheckItem ;
+    rdfs:label "管路及密封泄漏点"@zh .
+
+inst:check-VibrationSpectrum a wind:CheckItem ;
+    rdfs:label "振动频谱分析"@zh .
+
+inst:check-OilDebris a wind:CheckItem ;
+    rdfs:label "油液铁谱/颗粒度检测"@zh .
+
+inst:check-Borescope a wind:CheckItem ;
+    rdfs:label "孔探检查齿面"@zh .
+
+inst:check-OilLabTest a wind:CheckItem ;
+    rdfs:label "油品理化分析（粘度/酸值）"@zh .
+
+
+# ------------------------------ 措施 ------------------------------
+
+inst:action-CleanFilter a wind:Action ;
+    rdfs:label "清理冷却器滤网"@zh ;
+    rdfs:comment "现场工时约 3 小时，需登塔与出海资质。"@zh ;
+    wind:citesDocument inst:doc-WI-GB-001 ;
+    wind:citesSection "4.2" ;
+    wind:needsPart inst:part-SP-008 .
+
+inst:action-RefillOil a wind:Action ;
+    rdfs:label "补充润滑油并排查泄漏"@zh ;
+    rdfs:comment "现场工时约 4 小时。既要补油，也要找到渗漏点，否则补完还会缺。"@zh ;
+    wind:citesDocument inst:doc-WI-GB-001 ;
+    wind:citesSection "4.4" ;
+    wind:needsPart inst:part-SP-011, inst:part-SP-012 .
+
+inst:action-InspectGearbox a wind:Action ;
+    rdfs:label "孔探检查并评估更换轴承"@zh ;
+    rdfs:comment "现场工时约 12 小时，所需轴承套件当前无库存。"@zh ;
+    wind:citesDocument inst:doc-WI-GB-001 ;
+    wind:citesSection "5.1" ;
+    wind:needsPart inst:part-SP-021 .
+
+inst:action-ChangeOil a wind:Action ;
+    rdfs:label "更换齿轮油并换滤芯"@zh ;
+    rdfs:comment "现场工时约 6 小时。换油须连同油路滤芯一起更换——油路滤芯与冷却器滤网不是同一件东西。"@zh ;
+    wind:citesDocument inst:doc-WI-GB-001 ;
+    wind:citesSection "4.5" ;
+    wind:needsPart inst:part-SP-011 .
+
+
+# ------------------------------ 备件 ------------------------------
+
+inst:part-SP-008 a wind:SparePart ;
+    rdfs:label "齿轮箱冷却器滤网"@zh ;
+    rdfs:comment "冲突矩阵第 1 条：口语「滤网」既可能指本件（冷却器进风口），也可能指油路滤芯（换油时更换）。二者备件号不同，不得混用。"@zh ;
+    wind:partCode "SP-008" ;
+    wind:stockQuantity 2 ;
+    wind:leadTimeDays 3 .
+
+inst:part-SP-011 a wind:SparePart ;
+    rdfs:label "齿轮油(20L)"@zh ;
+    wind:partCode "SP-011" ;
+    wind:stockQuantity 14 ;
+    wind:leadTimeDays 2 .
+
+inst:part-SP-012 a wind:SparePart ;
+    rdfs:label "齿轮箱油位/油压传感器"@zh ;
+    wind:partCode "SP-012" ;
+    wind:stockQuantity 3 ;
+    wind:leadTimeDays 5 .
+
+inst:part-SP-021 a wind:SparePart ;
+    rdfs:label "齿轮箱轴承套件"@zh ;
+    rdfs:comment "总部备件中心存放，当前库存为零，补货需一个月。CQ-05 的典型样本。"@zh ;
+    wind:partCode "SP-021" ;
+    wind:stockQuantity 0 ;
+    wind:leadTimeDays 30 .
+
+
+# ------------------------------ 规程 ------------------------------
+
+inst:doc-WI-GB-001 a wind:Document ;
+    rdfs:label "齿轮箱维护规程"@zh ;
+    rdfs:comment "现场亦称《齿轮箱作业指导》。术语表标注「待确认」：规程与作业指导书是否同一文档类型。版本与生效状态由文档库管理，此处不重复建模。"@zh ;
+    wind:documentNumber "WI-GB-001" .
+
+
+# ---------------------------- 作业类型 ----------------------------
+
+inst:work-Climb a wind:WorkType ;
+    rdfs:label "登塔作业"@zh ;
+    rdfs:comment "需出海与登塔两项资质，并办理相应作业票。浪高超过 1.5 米即不可执行。"@zh ;
+    wind:ruleId "SAFE-climb-WAVE" ;
+    wind:maxWaveHeightMetre "1.5"^^xsd:decimal .
+
+inst:work-Offshore a wind:WorkType ;
+    rdfs:label "出海作业"@zh ;
+    rdfs:comment "乘船前往机位的作业。浪高限值与登塔相同，但资质只要求出海。"@zh ;
+    wind:ruleId "SAFE-offshore-WAVE" ;
+    wind:maxWaveHeightMetre "1.5"^^xsd:decimal .
+
+inst:work-HighVoltage a wind:WorkType ;
+    rdfs:label "高压作业"@zh ;
+    rdfs:comment "限值比登塔宽（2.0 米），因为多在舱内或升压站进行，不涉及攀爬。"@zh ;
+    wind:ruleId "SAFE-hv-WAVE" ;
+    wind:maxWaveHeightMetre "2.0"^^xsd:decimal .

@@ -2,7 +2,7 @@
 
 > 状态：草稿，由 CodeBuddy 从 `corpus/` 与访谈记录抽取，OA 人工复核中。
 > 抽取规则：不补充文档里没有的术语；拿不准的标"待确认"。
-> 材料来源：`corpus/WI-GB-001-齿轮箱作业指导.md`、`docs/docs-oa/interview-notes.md`
+> 材料来源：`corpus/WI-GB-001-齿轮箱作业指导.md`、`docs/oa/interview-notes.md`
 
 | 术语 | 出现的原文 | 来源文件 | 疑似同义词 | 疑似多义 |
 |---|---|---|---|---|

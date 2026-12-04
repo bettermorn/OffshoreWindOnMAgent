@@ -1,0 +1,138 @@
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix wind: <https://windom.local/ontology#> .
+
+# =============================================================================
+# 海上风电场运维本体 · 最小概念层（OWL 2 / Turtle）
+#
+# 范围：只定义回答 docs/oa/OA-CQ-v0.1.md 中 CQ-01 ~ CQ-06 所必需的概念。
+#       不建模任何流程步骤——工单、审批、派工、船舶调度均不在本体内。
+#
+# 规模：类 7 个、对象属性 5 个、数据属性 7 个。
+#
+# 刻意不建的类（避免本体膨胀；新增须走版本流程）：
+#   Component / ComponentClass      没有任何 CQ 要求按设备定位故障
+#   Person / Role / Qualification   只服务黄金集 G07 与路线图 V2，不属于本批 CQ
+#   WorkOrder / Case / Approval     流程对象，违反"只承载语义"
+#   CoolerFilter / OilFilter        冲突矩阵第 1 条要求拆开，但二者是 SparePart
+#                                   的实例差异，不需要新建类
+#
+# 配套文件：data.ttl（实例）、shapes.ttl（约束）、queries.rq（CQ 查询）
+# 与 code/windom/ontology.py 的关系：同源但更小。Python 侧是运行时全量本体
+# （23 类实体、22 种关系，含设备、人员、事件、工单），此处只保留 6 条 CQ 触及的语义子集。
+# =============================================================================
+
+<https://windom.local/ontology> a owl:Ontology ;
+    rdfs:label "海上风电场运维本体（最小概念层）"@zh ;
+    rdfs:comment "覆盖赛道 A「齿轮箱油温过高」的 6 条能力问句。概念不求全，只求这 6 条问句答得准、答得可追溯。"@zh ;
+    owl:versionInfo "0.1.0" .
+
+
+# =============================== 类 ===============================
+
+wind:Fault a owl:Class ;
+    rdfs:label "故障"@zh ;
+    rdfs:comment "设备或部件出现的、可被运维人员识别并命名的异常状态，如「齿轮箱油温过高」。它只表示发生了什么，不携带处理流程；处理动作挂在 Cause 之下。CQ-01 以此类为起点列出可能原因。"@zh .
+
+wind:Cause a owl:Class ;
+    rdfs:label "可能原因"@zh ;
+    rdfs:comment "导致某个故障的一种独立成因，如「冷却器堵塞」。之所以按「可能」建模，是因为现场往往先看到故障、再逐项排除原因；每个原因都必须能被检查项验证。CQ-01 的答案项、CQ-02/03 的起点都是本类。"@zh .
+
+wind:CheckItem a owl:Class ;
+    rdfs:label "检查项"@zh ;
+    rdfs:comment "为确认或排除某个可能原因，需要到现场观察、测量或取样的一项操作，如「冷却器滤网与进风口积尘」。只描述检查什么，不描述如何办理作业许可。CQ-02 的答案项。"@zh .
+
+wind:Action a owl:Class ;
+    rdfs:label "处置措施"@zh ;
+    rdfs:comment "针对某个可能原因采取的处置动作，如「清理冷却器滤网」。措施是处置意图，不是工单：本类不含执行人、时间与审批状态。CQ-03 的答案主体，并由 CQ-04 追溯其规程依据。"@zh .
+
+wind:SparePart a owl:Class ;
+    rdfs:label "备件"@zh ;
+    rdfs:comment "处置措施所需消耗或更换的物料，如「齿轮箱冷却器滤网」。带库存与交期，用于判断措施当下能否执行（CQ-05 的判据）。注意：同为口语「滤网」，冷却器滤网与油路滤芯是两种备件，靠实例区分而非建两个类。"@zh .
+
+wind:Document a owl:Class ;
+    rdfs:label "规程文档"@zh ;
+    rdfs:comment "具有唯一编号、可作为现场作业依据的文件，如《齿轮箱维护规程》WI-GB-001。仅登记编号与定位信息；版本与生效状态由文档库管理，不在本体内重复建模。CQ-04 的答案项。"@zh .
+
+wind:WorkType a owl:Class ;
+    rdfs:label "作业类型"@zh ;
+    rdfs:comment "一类受环境条件约束的现场作业，如登塔、出海、高压作业。带可判定的限值与规则编号，回答「这种海况下能不能干、依据哪条」（CQ-06）。限值属于语义常量，不是流程。"@zh .
+
+
+# =========================== 对象属性 ===========================
+
+wind:possibleCause a owl:ObjectProperty ;
+    rdfs:label "可能原因"@zh ;
+    rdfs:comment "故障的一个可能成因。一个故障应至少有一个可能原因，答案形态为原因列表（CQ-01）。对应 OA 文档中的 Fault → possibleCause → Cause。"@zh ;
+    rdfs:domain wind:Fault ;
+    rdfs:range wind:Cause .
+
+wind:hasCheckItem a owl:ObjectProperty ;
+    rdfs:label "建议检查"@zh ;
+    rdfs:comment "为确认或排除某个原因需要做的检查项。每个原因应至少有一个检查项（CQ-02）。对应 OA 文档中的 Cause → check → CheckItem。"@zh ;
+    rdfs:domain wind:Cause ;
+    rdfs:range wind:CheckItem .
+
+wind:hasRemedy a owl:ObjectProperty ;
+    rdfs:label "对应措施"@zh ;
+    rdfs:comment "针对某个原因采取的处置措施。每个原因应至少有一个措施（CQ-03 的路径起点）。对应 OA 文档中的 Cause → remedy → Action。"@zh ;
+    rdfs:domain wind:Cause ;
+    rdfs:range wind:Action .
+
+wind:needsPart a owl:ObjectProperty ;
+    rdfs:label "所需备件"@zh ;
+    rdfs:comment "处置措施需要领用的备件。一条措施可对应多个备件，也可不涉及备件（此时无此属性）。CQ-03 沿它取备件编号，CQ-05 沿它反查库存为零的备件。"@zh ;
+    rdfs:domain wind:Action ;
+    rdfs:range wind:SparePart .
+
+wind:citesDocument a owl:ObjectProperty ;
+    rdfs:label "引用依据"@zh ;
+    rdfs:comment "处置措施所依据的规程文档，是「结论必须可追溯」的落点。每条措施应至少引用一份文档（CQ-04）。章节定位由数据属性 citesSection 承担。"@zh ;
+    rdfs:domain wind:Action ;
+    rdfs:range wind:Document .
+
+
+# =========================== 数据属性 ===========================
+
+wind:citesSection a owl:DatatypeProperty ;
+    rdfs:label "引用章节"@zh ;
+    rdfs:comment "措施在该规程中的章节号，如「4.2」。与 citesDocument 配对使用，共同回答「依据哪份文档哪一节」（CQ-04）。刻意不建 Section 类：只有一个 CQ 需要它，建类会把查询路径拉长到四跳，且当前数据不存在同一措施引用同一文档多节的情况。"@zh ;
+    rdfs:domain wind:Action ;
+    rdfs:range xsd:string .
+
+wind:partCode a owl:DatatypeProperty, owl:FunctionalProperty ;
+    rdfs:label "备件编号"@zh ;
+    rdfs:comment "备件在客户台账中的唯一编号，如「SP-008」。CQ-03 的验收标准要求返回该编号，因此它是必填项，且在 SHACL 中约束为 SP- 加三位数字。"@zh ;
+    rdfs:domain wind:SparePart ;
+    rdfs:range xsd:string .
+
+wind:stockQuantity a owl:DatatypeProperty, owl:FunctionalProperty ;
+    rdfs:label "库存数量"@zh ;
+    rdfs:comment "当前可用库存件数，非负整数。CQ-05 用它筛出库存为 0 的备件。库存是时变事实，导入时应标注取数时间，本示范未建模时间维度。"@zh ;
+    rdfs:domain wind:SparePart ;
+    rdfs:range xsd:integer .
+
+wind:leadTimeDays a owl:DatatypeProperty, owl:FunctionalProperty ;
+    rdfs:label "采购交期"@zh ;
+    rdfs:comment "从下单到到货的天数。CQ-05 的验收标准要求同时给出交期（SP-021 为 30 天），因为「缺货但三天到」与「缺货且一个月到」对现场决策完全不同。"@zh ;
+    rdfs:domain wind:SparePart ;
+    rdfs:range xsd:integer .
+
+wind:documentNumber a owl:DatatypeProperty, owl:FunctionalProperty ;
+    rdfs:label "文档编号"@zh ;
+    rdfs:comment "规程的唯一编号，如「WI-GB-001」，格式约束为 WI- 加两位字母加三位数字。CQ-04 的答案项之一。"@zh ;
+    rdfs:domain wind:Document ;
+    rdfs:range xsd:string .
+
+wind:ruleId a owl:DatatypeProperty, owl:FunctionalProperty ;
+    rdfs:label "规则编号"@zh ;
+    rdfs:comment "限值判定所用规则的编号，如「SAFE-climb-WAVE」。CQ-06 的验收标准要求「拒绝 + 规则编号 + 原因」，编号让判断可被复核，而不是只给一个「不行」。"@zh ;
+    rdfs:domain wind:WorkType ;
+    rdfs:range xsd:string .
+
+wind:maxWaveHeightMetre a owl:DatatypeProperty, owl:FunctionalProperty ;
+    rdfs:label "浪高上限（米）"@zh ;
+    rdfs:comment "该作业允许的最大有义波高，单位米。CQ-06 据此判断浪高 1.8 米时登塔作业应被拒绝（限值 1.5 米）。风速与能见度限值同样存在，但本批 CQ 只问浪高，按最小原则未建模，新增时应同步补 SHACL 约束。"@zh ;
+    rdfs:domain wind:WorkType ;
+    rdfs:range xsd:decimal .

@@ -77,7 +77,7 @@ code/
 
 ## 检索架构：是 GraphRAG 还是 RAG
 
-**结论**：是 GraphRAG 的思路，但只是"用图做检索源"的那一半，不是微软那套 GraphRAG。`RetrievalAgent.gather()` 与 `compose_answer()` 的 docstring 都自称 GraphRAG，这里是准确化后的说法。
+**结论**：是 GraphRAG 的思路，但只是“用图做检索源”的那一半，不是微软那套 GraphRAG。`RetrievalAgent.gather()` 与 `compose_answer()` 的 docstring 都自称 GraphRAG，这里是准确化后的说法。
 
 ### 实际做的是混合检索 + 图谱取证
 
@@ -90,9 +90,11 @@ code/
 | 规程文本 | 向量 + BM25 → RRF → 轻量重排，只取 `active` 版本 | `documents.search()` |
 | 机队统计 | 同类故障的发生与响应分布 | `workorder_search(stats=True)` |
 
-四路结果统一成 evidence（每条带 id、标题、detail、来源定位），交给 `compose_answer()` 拼进提示词，强制 `[n]` 引用；没有证据时直接返回"无法确定"，不调模型。
+前三路统一成 evidence（每条带 id、标题、detail、来源定位），交给 `compose_answer()` 拼进提示词，强制 `[n]` 引用；没有证据时直接返回“无法确定”，不调模型。
 
 准确说法：**图谱提供结构化证据，文档提供非结构化证据，两条线在生成前融合**——属于 graph-enhanced RAG。
+
+> 如实说明：第四路（机队统计）目前只作为 `gather()` 的返回值带回，既没有进 evidence，也没有被总控消费，是这段代码里的一处空转，保留但未生效。
 
 ### 缺了 GraphRAG 的核心机制
 
@@ -100,12 +102,12 @@ code/
 
 - **用 LLM 从语料构建实体图**：这里是人工治理的本体（`ontology.py`）加上五层校验后入图的知识，不是让模型从文档里抽图。
 - **社区检测与社区摘要**（Leiden 聚类 + 每簇 LLM 摘要）：代码中没有 community/leiden/louvain，也没有摘要节点。
-- **global / local 两级搜索**：这里只有按问题路由到子图（`nlu.ontology_route`）+ 多跳遍历，没有"先读全局摘要、再下钻"的机制。
+- **global / local 两级搜索**：这里只有按问题路由到子图（`nlu.ontology_route`）+ 多跳遍历，没有“先读全局摘要、再下钻”的机制。
 
 ### 两处容易混淆的地方
 
 - **问答路径比诊断路径轻**：`flow_qa` 只调 `answer_context()`，是 `doc_search` 加一次实体检索，没有走 `gather()` 的完整多跳；真正用满图谱的是诊断流程。
-- **诊断里的"图谱"不是检索**：`diagnosis_model.classify_from_features()` 把图谱先验当贝叶斯输入，与特征似然一起算后验。那是推理，不是 RAG 取数。
+- **诊断里的“图谱”不是检索**：`diagnosis_model.classify_from_features()` 把图谱先验当贝叶斯输入，与特征似然一起算后验。那是推理，不是 RAG 取数。
 
 ### 一句话定位
 

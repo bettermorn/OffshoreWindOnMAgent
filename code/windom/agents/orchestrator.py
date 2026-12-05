@@ -18,7 +18,7 @@ import time
 import uuid
 from typing import Any, Callable, Optional
 
-from .. import db, llm, security
+from .. import db, guardrails, llm, security
 from ..config import settings
 from ..db import J
 from ..ontology import COMP_NAME, FAULTS, SENSOR_NAME, WARNING_LEVELS
@@ -137,12 +137,23 @@ class TaskRunner:
         text = t["query"]
         try:
             self.set_status("Received")
-            clean, hits = security.guard_input(text)
-            self.emit("orchestrator", "input_guard", {"injection_hits": hits, "len": len(clean)})
-            if hits:
-                security.audit(self.task_id, t["trace_id"], self.principal.username, "input_blocked", {"hits": hits})
-                msg = "检测到疑似提示注入/越权指令（" + "；".join(hits) + "），本次请求已被安全护栏拒绝。请直接描述运维问题；涉及停机、调参、绕过审批等操作须走正式流程。"
-                return self.finish("Rejected", {"answer": msg, "rejected": True, "reason": "prompt_injection"}, risk="L4")
+            gin = guardrails.check_input(text)
+            clean = gin.text
+            hits = [f.evidence for f in gin.findings if f.rule.id == "GR-IN-01"]
+            self.state["input_guard"] = gin.to_dict()
+            self.emit("orchestrator", "input_guard", {"injection_hits": hits, "len": len(clean),
+                                                      "verdict": gin.verdict,
+                                                      "findings": [f.to_dict() for f in gin.findings]})
+            if gin.blocked:
+                security.audit(self.task_id, t["trace_id"], self.principal.username, "input_blocked",
+                               {"hits": hits, "rules": [f.rule.id for f in gin.findings], "verdict": gin.verdict})
+                if hits:
+                    msg = "检测到疑似提示注入/越权指令（" + "；".join(hits) + "），本次请求已被安全护栏拒绝。请直接描述运维问题；涉及停机、调参、绕过审批等操作须走正式流程。"
+                    reason = "prompt_injection"
+                else:
+                    msg = "输入为空，无法识别意图。请描述具体的运维问题。"
+                    reason = "empty_input"
+                return self.finish("Rejected", {"answer": msg, "rejected": True, "reason": reason, "guard": gin.to_dict()}, risk="L4")
             self.set_status("Planning")
             kind = t["kind"]
             payload = (t["state"] or {}).get("input") or {}
@@ -197,6 +208,17 @@ class TaskRunner:
         usage = llm.meter.snapshot()
         result.setdefault("sources", self.sources)
         result["usage"] = usage
+        # 输出护栏：统一在出口处过一遍，覆盖问答/诊断/统计/报表/调度所有工作流
+        ans = result.get("answer")
+        if isinstance(ans, str) and ans and status != "Rejected" and status_override != "Rejected":
+            gout = guardrails.check_output(ans, sources=result.get("sources"), risk=risk)
+            if gout.findings:
+                result["answer"] = gout.text
+                result["guard"] = gout.to_dict()
+                self.emit("orchestrator", "output_guard",
+                          {"verdict": gout.verdict, "findings": [f.to_dict() for f in gout.findings]})
+                if any(f.rule.id == "GR-OUT-03" for f in gout.findings) and security.risk_rank(risk or "L0") < 3:
+                    risk = "L3"
         upd = {"result": J(result), "risk_level": risk, "tokens": usage["tokens"], "models": J(usage["models"]),
                "tool_calls": self.ctx.tool_calls, "steps": self.step, "error": error}
         if wo_id:

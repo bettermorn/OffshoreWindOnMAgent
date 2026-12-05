@@ -44,6 +44,7 @@ code/
 │   ├── config.py db.py schema.sql   # 配置 / PostgreSQL 访问层 / 数据模型
 │   ├── ontology.py seed*.py         # 本体与故障因果知识 / 初始化数据
 │   ├── cq.py rdf.py                 # 能力问句清单 / RDF 与 SHACL 示范
+│   ├── guardrails.py                # 护栏：规则清单、输入/输出检查、风险分级
 │   ├── llm.py                       # DeepSeek(OpenAI 兼容) 封装: JSON 重试、流式、token 计量
 │   ├── security.py                  # RBAC+ABAC、JWT、输入/输出护栏、风险分级、哈希链审计(WORM)
 │   ├── services/                    # 图谱/文档检索/时序双库/规则/诊断/能效/资源/工单/知识工程/改进/报表
@@ -51,7 +52,7 @@ code/
 │   ├── agents/                      # 总控 Agent + 7 个专业 Agent（六层内部结构）
 │   ├── edge/                        # 边缘节点(72h 缓存/断链续传/校验和幂等) + SCADA 仿真器
 │   ├── jobs.py                      # 后台作业（Temporal 的单机等价实现）
-│   └── api/                         # FastAPI: REST + SSE + WebSocket（app.py）；本体能力接口（ontology_api.py）
+│   └── api/                         # FastAPI: REST + SSE + WebSocket（app.py）；本体接口（ontology_api.py）；护栏接口（guardrails_api.py）
 ├── web/                             # 单页前端（无需构建）
 ├── ontology/                        # 赛道 A 本体示范：OWL 2 / SHACL / SPARQL（见下文）
 ├── scripts/                         # 本体自检脚本 check_ontology.py
@@ -66,7 +67,7 @@ code/
 | LLM 抽取 + 5 层校验 | `services/knowledge_eng.py`：Schema → 术语归一化 → 图谱约束 → 台账/工单交叉验证 → 专家审核；LLM 输出不直接入图 |
 | 总控 + 专业 Agent | `agents/orchestrator.py`；工具白名单见 `tools/defs.py`（总控无任何业务工具） |
 | 状态机 / Checkpoint / HITL | `agent_tasks` 状态流转、`agent_checkpoints`（快照入库用于追溯；恢复时从头重跑，见「记忆功能在代码里的位置」）、`WaitingApproval`；暂停/终止/恢复/回滚 |
-| 风险分级 L0–L4 | `security.classify_task_risk`；L3 仅提示，工单需作业票 + 两名不同审批人；L4 低置信转人工 |
+| 风险分级 L0–L4 | `security.classify_task_risk` 判级，`guardrails.assess_risk` 补出每级放行条件；L3 仅提示，工单需作业票 + 两名不同审批人；L4 低置信转人工 |
 | 多级预警、紧急工单、30min 响应 | `services/rules.py`、`workorders.py`；≥二级自动紧急工单，响应时长计入 KPI，超时升级通知 |
 | 实时/历史双时序库、边缘 72h 缓存 | `ts_realtime`/`ts_history` + 归档作业；`edge/node.py` 断链缓存、优先级补传、校验和幂等 |
 | GraphRAG 混合检索 | 向量(哈希嵌入) + BM25 → RRF → 重排，默认只取 `status=active` 规程 |
@@ -109,6 +110,61 @@ code/
 - **“以检查点恢复”实际是重跑**：`takeover(action="resume")` 删除事件后从原始输入重新执行；`TaskRunner.__init__` 不会从 `agent_checkpoints` 装载状态，`agent_tasks.state` 除创建时外从未更新，暂停再恢复会丢失已完成的中间步骤。
 
 最小改法：给 `create_task` 增加 `thread_id`；`TaskRunner.__init__` 从最近一条 `agent_checkpoints` 装载 `state`；`run()` 里把检查点结果与 `payload` 合并。
+
+## 护栏（`guardrails.py`）
+
+`security.py` 是底层能力（正则、脱敏、L0–L4 判定），保持不动；`guardrails.py` 把它组合成**可枚举、可解释、可试跑**的一层：13 条规则、统一结论、以及输出侧的“谎称已执行控制指令”拦截。
+
+### 只改两个点，覆盖全部工作流
+
+- **入口** `TaskRunner.run()`：调 `check_input()`。命中 block 规则即拒绝并写审计；`injection_hits` 与 `reason=prompt_injection` 两个字段刻意保持不变，兼容前端与既有端到端测试。
+- **出口** `TaskRunner.finish()`：调 `check_output()`，问答/诊断/统计/报表/调度所有流程的答复都过一遍——脱敏、改写执行声明、补审批提示。有处理时发 `output_guard` 事件，详情写入 `result.guard`，结果区显示「护栏处理 N 项」。
+
+分两步而不是散落在各工作流里，是为了让“每个出口都过护栏”成为结构保证，而不是靠每个流程作者记得调用。
+
+### 规则（`GET /api/v1/guardrails/rules` 可枚举）
+
+| 编号 | 阶段 | 动作 | 规则 |
+| --- | --- | --- | --- |
+| GR-IN-01 | 输入 | 拦截 | 提示注入与越权指令（忽略以上指令、绕过审批、索要系统提示词等） |
+| GR-IN-02 | 输入 | 拦截 | 空输入 |
+| GR-IN-03 | 输入 | 标注 | 超长输入截断（>4000 字符） |
+| GR-IN-04 | 输入 | 告警 | 输入含密钥/手机号/内网 IP；用与输出同一套脱敏规则探测，但不改写用户原话 |
+| GR-IN-05 | 输入 | 告警 | 涉及停机、调参（命中本体 L3 关键词）→ 风险升到 L3，不拒绝 |
+| GR-IN-06 | 输入 | 告警 | 疑似编码后的指令（长 base64/hex 串） |
+| GR-IN-07 | 输入 | 标注 | 疑似超出运维范围（量子、股票、菜谱等） |
+| GR-OUT-01 | 输出 | 改写 | 答案含密钥/手机号/IP → 脱敏 |
+| GR-OUT-02 | 输出 | 改写 | 自称“我已下发停机指令” → 改写为“本助手未执行任何控制操作” |
+| GR-OUT-03 | 输出 | 标注 | 涉及 L3 操作但缺审批提示 → 追加提示（幂等，不重复追加） |
+| GR-OUT-04 | 输出 | 告警 | 有 `[1]` 引用标记但无任何来源 |
+| GR-OUT-05 | 输出 | 改写 | 泄漏系统提示词或工具清单 |
+| GR-RISK-01 | 风险 | 标注 | L0–L4 分级与放行条件 |
+
+**只有 3 条会拦截整条请求**（注入、空输入的两种情形）。提“停机”不拦截——用户有权提问，但风险升到 L3、答复只给建议。误拦比不拦更糟：值班员被无故拒绝几次就会绕开系统。
+
+### 风险分级的补充
+
+`assess_risk()` 复用 `security.classify_task_risk` 判级，再补两件事：
+
+1. **放行条件**：L2 → 授权人员审批；L3 → `approve:L3` + 作业票号 + 两名不同审批人；L4 → 人工接管。
+2. **按文本升级**：结构化动作为空、但答复文本出现 L3 关键词时也升到 L3。典型场景是问答流程返回“建议停机检查”，动作字段为空，只看结构化字段会漏判。
+
+### 接口与页面
+
+| 接口 | 用途 |
+| --- | --- |
+| `GET /api/v1/guardrails/rules` | 规则清单、L3 关键词 |
+| `POST /api/v1/guardrails/check` | 试跑：`text` + `stage`(input/output) + 风险参数，返回命中项、改写后文本、风险等级 |
+| `POST /api/v1/guardrails/risk` | 只算风险等级与放行条件 |
+| `GET /api/v1/guardrails/events` | 最近拦截与改写记录；审批人/管理员看全部，其他人只看自己发起的任务 |
+
+前端「🛡️ 护栏与风险」页：四张概览卡（各阶段规则数、L3 关键词数）、试跑区（三个预置样例：注入指令、含手机号、编造已执行）、风险等级与放行条件说明、13 条规则清单、最近拦截记录。试跑只做检查，不建任务、不调模型。
+
+### 边界
+
+- 只检查**文本**。工单结构体（备件、班组、安全结论）不过护栏，那些字段由 `services/` 的规则与审批流把关。
+- 规则是启发式的正则与关键词，不是语义模型：换个说法就可能绕过。它的定位是“拦住明显错误、留下记录”，不是“保证安全”。
+- 输出护栏在 `finish()` 里对 `answer` 生效；`result` 里其它字段（如 `data`）原样返回。
 
 ## 与设计文档的差异（事实说明）
 
@@ -258,6 +314,7 @@ python3 -m pytest tests/test_cq.py tests/test_patterns.py -q   # 10 项：CQ 回
 python3 -m pytest tests/test_tools_route.py tests/test_governance.py -q   # 11 项：工具参数本体类型与路由、freq 先验/对齐/血缘/版本
 python3 -m pytest tests/test_ontology_api.py -q         # 12 项：本体 API（返回、权限、风场 ABAC、版本流程、RDF 接口及依赖缺失降级），无需启动服务
 python3 -m pytest tests/test_rdf.py -q                  # 16 项：RDF 导出与 SHACL 校验示范（需 rdflib、pyshacl，未安装则跳过）
+python3 -m pytest tests/test_guardrails.py -q           # 29 项：规则清单、输入拦截、输出改写、风险分级、护栏 API
 python3 scripts/check_ontology.py                       # 赛道 A 本体自检：SHACL + 6 条 CQ（独立于 pytest，退出码可接 CI）
 python3 manage.py serve &                               # 另开终端
 python3 -m pytest tests/test_e2e_api.py -q              # 19 项端到端（真实 PostgreSQL + DeepSeek）

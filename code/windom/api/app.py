@@ -54,6 +54,8 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 
 from .ontology_api import router as ontology_router  # noqa: E402
 app.include_router(ontology_router)
+from .guardrails_api import router as guardrails_router  # noqa: E402
+app.include_router(guardrails_router)
 
 
 def J(o: Any) -> JSONResponse:

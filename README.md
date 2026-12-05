@@ -86,6 +86,7 @@ OffshoreWindOnMAgent/
 | `test_governance.py` | 先验折算、对齐映射、PROV-O、版本生命周期 | PostgreSQL |
 | `test_ontology_api.py` | 本体能力接口（含 RDF/SHACL 接口及依赖缺失降级）：返回、权限、风场 ABAC、版本流程 | PostgreSQL（TestClient，无需启动服务） |
 | `test_rdf.py` | RDF 导出、SHACL 校验、形状说明、扰动与自定义 Turtle 校验 | PostgreSQL、rdflib、pyshacl（未安装则跳过） |
+| `test_guardrails.py` | 规则清单、输入拦截、输出改写（执行声明/脱敏）、风险分级、护栏 API | PostgreSQL（TestClient，无需启动服务） |
 | `test_e2e_api.py` | API 端到端 | 运行中的服务、PostgreSQL、DeepSeek |
 | `frontend_smoke.js` | 前端全部视图冒烟，含「本体能力」8 个标签页 | 运行中的服务、Node |
 | `demo_walkthrough.py` | 分角色演示自检 | 运行中的服务 |
@@ -98,7 +99,7 @@ OffshoreWindOnMAgent/
 - **预警与工单**：多级预警，二级及以上自动生成紧急工单；审批流分级，高风险操作须双人确认并持作业票。
 - **资源调度**：备件、人员资质、船舶与海况窗口综合编排，支持出海合并与跨场协同。
 - **知识沉淀与持续改进**：工单关闭后知识回流（新故障模式须专家审核）；参数校准经黄金集门禁（准确率不低于 85%）后发布。
-- **安全与审计**：Agent 没有向 SCADA 写控制指令的工具；L3 高风险操作仅提示；审计日志哈希链防篡改。
+- **安全与审计**：Agent 没有向 SCADA 写控制指令的工具；L3 高风险操作仅提示。护栏分输入/输出两侧共 13 条规则（注入拦截、敏感信息脱敏、谎称“已执行停机”改写、引用无来源告警），风险按 L0–L4 分级并给出放行条件；审计日志哈希链防篡改。
 
 ## 本体与知识治理
 
@@ -136,7 +137,7 @@ python3 manage.py serve        # 首次启动自动建库建表并写入初始�
 ```bash
 cd code
 python3 -m pytest tests/test_unit.py tests/test_cq.py tests/test_patterns.py \
-                  tests/test_tools_route.py tests/test_governance.py tests/test_ontology_api.py tests/test_rdf.py -q
+                  tests/test_tools_route.py tests/test_governance.py tests/test_ontology_api.py tests/test_rdf.py tests/test_guardrails.py -q
 python3 scripts/check_ontology.py     # 本体自检：SHACL + 6 条 CQ，独立于 pytest，退出码可接 CI
 ```
 

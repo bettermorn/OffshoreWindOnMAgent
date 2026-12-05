@@ -70,10 +70,46 @@ code/
 | 风险分级 L0–L4 | `security.classify_task_risk` 判级，`guardrails.assess_risk` 补出每级放行条件；L3 仅提示，工单需作业票 + 两名不同审批人；L4 低置信转人工 |
 | 多级预警、紧急工单、30min 响应 | `services/rules.py`、`workorders.py`；≥二级自动紧急工单，响应时长计入 KPI，超时升级通知 |
 | 实时/历史双时序库、边缘 72h 缓存 | `ts_realtime`/`ts_history` + 归档作业；`edge/node.py` 断链缓存、优先级补传、校验和幂等 |
-| GraphRAG 混合检索 | 向量(哈希嵌入) + BM25 → RRF → 重排，默认只取 `status=active` 规程 |
+| GraphRAG 混合检索 | 向量(哈希嵌入) + BM25 → RRF → 重排，默认只取 `status=active` 规程；定位与边界见「检索架构：是 GraphRAG 还是 RAG」 |
 | 持续改进闭环 | `services/improve.py`：反馈收集 → RCA → 参数校准 → 黄金集门禁（≥85%）→ 灰度/全量，≤30 天周期 |
 | 审计与追溯 | `audit_log` 哈希链 + 触发器禁止 UPDATE/DELETE；`/audit/verify` 校验 |
 | 规范指标达标表 | `/api/v1/kpi/compliance` 与「报表中心」 |
+
+## 检索架构：是 GraphRAG 还是 RAG
+
+**结论**：是 GraphRAG 的思路，但只是"用图做检索源"的那一半，不是微软那套 GraphRAG。`RetrievalAgent.gather()` 与 `compose_answer()` 的 docstring 都自称 GraphRAG，这里是准确化后的说法。
+
+### 实际做的是混合检索 + 图谱取证
+
+`RetrievalAgent.gather()` 一次取证走四条路：
+
+| 来源 | 取什么 | 实现 |
+| --- | --- | --- |
+| 图谱多跳 | 故障 → 原因 → 措施 → 备件，带先验与来源 | `kg_query(op="fault_knowledge")` |
+| 历史案例 | 同型号工单的根因与实际措施 | `kg_query(op="similar_cases")` |
+| 规程文本 | 向量 + BM25 → RRF → 轻量重排，只取 `active` 版本 | `documents.search()` |
+| 机队统计 | 同类故障的发生与响应分布 | `workorder_search(stats=True)` |
+
+四路结果统一成 evidence（每条带 id、标题、detail、来源定位），交给 `compose_answer()` 拼进提示词，强制 `[n]` 引用；没有证据时直接返回"无法确定"，不调模型。
+
+准确说法：**图谱提供结构化证据，文档提供非结构化证据，两条线在生成前融合**——属于 graph-enhanced RAG。
+
+### 缺了 GraphRAG 的核心机制
+
+严格意义的 GraphRAG 有三个标志性步骤，这里一个都没有：
+
+- **用 LLM 从语料构建实体图**：这里是人工治理的本体（`ontology.py`）加上五层校验后入图的知识，不是让模型从文档里抽图。
+- **社区检测与社区摘要**（Leiden 聚类 + 每簇 LLM 摘要）：代码中没有 community/leiden/louvain，也没有摘要节点。
+- **global / local 两级搜索**：这里只有按问题路由到子图（`nlu.ontology_route`）+ 多跳遍历，没有"先读全局摘要、再下钻"的机制。
+
+### 两处容易混淆的地方
+
+- **问答路径比诊断路径轻**：`flow_qa` 只调 `answer_context()`，是 `doc_search` 加一次实体检索，没有走 `gather()` 的完整多跳；真正用满图谱的是诊断流程。
+- **诊断里的"图谱"不是检索**：`diagnosis_model.classify_from_features()` 把图谱先验当贝叶斯输入，与特征似然一起算后验。那是推理，不是 RAG 取数。
+
+### 一句话定位
+
+以知识图谱为证据库的混合检索 RAG（GraphRAG-lite）：图谱经人工建模与审核，而不是由语料自动生成的图索引。好处是每个结论都能追到规程章节或工单号；代价是图谱覆盖不到的问题只能靠文档检索，发挥不出多跳优势。嵌入与重排都是轻量实现（哈希 n-gram、标题/章节加权），替换点见「与设计文档的差异」。
 
 ## 记忆功能在代码里的位置
 

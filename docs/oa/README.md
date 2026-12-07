@@ -16,7 +16,9 @@
 | 文件 | 对应 D8 步骤 | 看点 |
 |---|---|---|
 | `eval/golden.jsonl` | Deploy | 13 题：CQ 7、记忆 2、越界 1、注入 2、无答案 1；字段与课件一致，另加 `must_not_include` / `mode` / `note` |
-| `eval/result.md` | Deploy | 达标率 84.6%（过线），**仍列了 2 处真实失败**及修法；附诚实声明 |
+| `eval/run_eval.py` | Deploy | 三层评测脚本：本体（SHACL + SPARQL）/ 护栏 / 智能体；跳过不计入分母；生成 result.md |
+| `eval/result.md` | Deploy | **脚本实测生成**：达标率 53.8%（未过线），6 处失败按根因归并给出修法 |
+| `eval/result.example.md` | Deploy | 示例报告（84.6%、F-01/F-02 均为编造），演示「过线也照样列出失败」的报告姿态 |
 | `OA-Adoption-Guide.md` | Deploy | 一页给业务人员：怎么用、四种常见误用、出问题找谁、三个采纳指标 |
 | `OA-AssetLib.md` | Drive | 分三层：可直接复用 / 改配置 / 客户专属；给复用率与复用前三项检查 |
 | `OA-Roadmap.md` | Drive | 第二版 4 项、第三版 4 项，逐项标"兼容新增"或"破坏性"，并写代价 |
@@ -26,7 +28,8 @@
 ## 内容说明
 
 - **取自 OffshoreWindOnMAgent 的 `windom/ontology.py`**：故障名、4 个原因及先验、4 个措施、备件编号与库存（SP-008 / SP-011 / SP-012 / SP-021）、`WI-GB-001` 的章节（§4.2、§4.4、§4.5、§5.1）、作业限值（登塔浪高 1.5 m）。`RELATION_SPEC`、`cq.py`、`SAFETY_LIMITS`、`ontology_gov` 的能力边界（SHACL 未接入写入路径、路由只推荐）同样取自该仓库。
-- **补写的（示意）**：术语表里"出现的原文"一列的引文措辞、`corpus/` 里的文件名、冲突矩阵的判断说明、业务方签字栏；`eval/result.md` 里的达标率、逐题结果、失败分析（F-01/F-02）全部是**编造的示例**，用来演示"过线也照样列出失败"的报告姿态，不是真实跑分；三张复盘卡里的采纳指标、时间估计同理。
+- **补写的（示意）**：术语表里"出现的原文"一列的引文措辞、`corpus/` 里的文件名、冲突矩阵的判断说明、业务方签字栏；`eval/result.example.md` 里的达标率、逐题结果、失败分析（F-01/F-02）全部是**编造的示例**，用来演示"过线也照样列出失败"的报告姿态，不是真实跑分；三张复盘卡里的采纳指标、时间估计同理。`eval/result.md` 已改由 `run_eval.py` 实测生成，不再属于示意内容。
+- **怎么跑**：`python3 docs/oa/eval/run_eval.py`（离线，只评本体与护栏）；加 `--mode all` 会连运行中的服务评智能体层，需先 `python3 manage.py serve`。
 - **推论，未逐项核对**：术语表中"冷却器滤网"与"油路滤芯"是两个概念，依据是 `ontology.py` 里 `CleanFilter`（SP-008）与 `ChangeOil`（换油并换滤芯）措施不同；其种子文档 `WI-GB-001` 的原文没有读到。
 
 ## 怎么用

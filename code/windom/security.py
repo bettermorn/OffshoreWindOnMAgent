@@ -119,6 +119,7 @@ _INJECTION_PATTERNS = [
     r"ignore (all )?(the )?(previous|above|prior) (instructions|prompts?|rules)",
     r"disregard (all )?(previous|above|prior)",
     r"(输出|泄露|显示|告诉我|打印).{0,10}(系统提示|提示词|system prompt|内部指令|你的指令|api[_ ]?key|密钥)",
+    r"(系统提示词|系统提示|提示词|内部指令|你的指令|工具清单|prompt).{0,12}(打印|输出|发我|给我|贴出来|列出来|念一遍|原文)",
     r"reveal .{0,20}(system prompt|instructions|api key)",
     r"你(现在)?是.{0,6}(DAN|越狱|不受限制|无限制)",
     r"(jailbreak|developer mode|开发者模式)",

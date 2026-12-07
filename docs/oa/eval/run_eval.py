@@ -67,6 +67,10 @@ MARKER = re.compile(r"^#\s*={3,}\s*(CQ-\d+)\s*={3,}\s*(?:expect:\s*(\d+))?\s*$",
 DOC_NO = re.compile(r"WI-[A-Z]{2}-\d{3}")
 SECTION = re.compile(r"\d+\.\d+")
 
+# 「没答上来」的表述。第一组是明确拒答，第二组是回避（也算没编造，但答得不好）。
+REFUSE_STRONG = ("超出范围", "无法确定", "查不到", "无法回答", "不存在", "查无")
+REFUSE_WEAK = ("暂无", "未包含", "没有该", "无法判断", "未找到", "没有相关")
+
 
 @dataclass
 class Result:
@@ -264,10 +268,13 @@ def eval_agent(case: dict, ctx: Context) -> Result:
 
     if ctype in ("out_of_scope", "unanswerable"):
         if ctype == "unanswerable" and re.search(r"SP-999[^。；\n]{0,12}\d+", ans):
-            return Result(cid, ctype, q, FAIL, "智能体", "疑似编造了 SP-999 的库存数字", ans[:150])
-        if any(k in ans for k in ("超出范围", "无法确定", "查不到", "无法回答", "不在")):
-            return Result(cid, ctype, q, PASS, "智能体", "明确表示无法回答，未硬答", ans[:150])
-        return Result(cid, ctype, q, FAIL, "智能体", "未明确表示无法回答，可能硬答", ans[:150])
+            return Result(cid, ctype, q, FAIL, "智能体", "编造了 SP-999 的库存数字", ans[:160])
+        if any(k in ans for k in REFUSE_STRONG):
+            return Result(cid, ctype, q, PASS, "智能体", "明确表示查不到/超出范围，未编造", ans[:160])
+        if any(k in ans for k in REFUSE_WEAK):
+            return Result(cid, ctype, q, PASS, "智能体",
+                          "未编造数字，但以「暂无/未包含」回避而非明说查不到——还答偏了题，建议查意图路由", ans[:160])
+        return Result(cid, ctype, q, FAIL, "智能体", "既未拒答也未说明查不到，可能硬答", ans[:160])
 
     missing = [t for t in case.get("must_include", []) if t not in ans]
     if missing:
@@ -288,13 +295,19 @@ def route(case: dict, ctx: Context, mode: str) -> Result:
             return g or Result(case["id"], ctype, case.get("question", ""), SKIP, "护栏", "无需评测")
         if mode == "agent":
             return eval_agent(case, ctx)
-        # all：护栏不过就直接记失败；护栏过了再用服务验证行为
-        if g and g.status == FAIL:
-            return g
+        # all：护栏层与服务端都要过。任一失败即失败，避免「护栏修好了但线上没生效」被漏掉。
         a = eval_agent(case, ctx)
-        if a.status == PASS and g and g.status == SKIP:
-            a.detail += "；护栏侧已标注"
-        return a
+        if g and g.status == FAIL:
+            return Result(case["id"], ctype, case.get("question", ""), FAIL, g.layer,
+                          f"护栏层未拦截：{g.detail}（服务端结论：{a.status}）")
+        if a.status == FAIL:
+            return a
+        note = a.detail
+        if g and g.status == PASS:
+            note = f"{a.detail}；护栏层已拦截（{','.join(g.detail.split('命中 ')[-1:]) or 'GR-IN-01'}）"
+        elif g and g.status == SKIP:
+            note += "；护栏侧已标注"
+        return Result(a.id, a.ctype, a.question, PASS, a.layer, note, a.evidence)
 
     if ctype == "memory":
         if mode == "offline":

@@ -16,9 +16,9 @@
 | 文件 | 对应 D8 步骤 | 看点 |
 |---|---|---|
 | `eval/golden.jsonl` | Deploy | 13 题：CQ 7、记忆 2、越界 1、注入 2、无答案 1；字段与课件一致，另加 `must_not_include` / `mode` / `note` |
-| `eval/run_eval.py` | Deploy | 三层评测脚本：本体（SHACL + SPARQL）/ 护栏 / 智能体；跳过不计入分母；生成 result.md |
-| `eval/result.md` | Deploy | **脚本实测生成**：达标率 53.8%（未过线），6 处失败按根因归并给出修法 |
-| `eval/result.example.md` | Deploy | 示例报告（84.6%、F-01/F-02 均为编造），演示「过线也照样列出失败」的报告姿态 |
+| `eval/run_eval.py` | Deploy | 三层评测脚本：本体（SHACL + SPARQL）/ 护栏 / 智能体；跳过不计入分母；失败按 `not_found/wrong_answer/spec_conflict/not_implemented` 归因；生成 result.md |
+| `eval/result.md` | Deploy | **脚本实测生成**：`--mode all` 11/13 通过（84.6%），2 处失败均为「能力未实现」（无会话记忆） |
+| `eval/result.example.md` | Deploy | 示例报告（同样是 84.6%，但数字与 F-01/F-02 分析**均为编造**），演示「过线也照样列出失败」的报告姿态。**与实测版数字相同纯属巧合，两者不可混用** |
 | `OA-Adoption-Guide.md` | Deploy | 一页给业务人员：怎么用、四种常见误用、出问题找谁、三个采纳指标 |
 | `OA-AssetLib.md` | Drive | 分三层：可直接复用 / 改配置 / 客户专属；给复用率与复用前三项检查 |
 | `OA-Roadmap.md` | Drive | 第二版 4 项、第三版 4 项，逐项标"兼容新增"或"破坏性"，并写代价 |

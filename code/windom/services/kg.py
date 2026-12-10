@@ -252,6 +252,29 @@ def similar_cases(fault_key: str, comp_class: Optional[str] = None, model: Optio
     return rows
 
 
+def orphan_entities(types: Optional[list[str]] = None, include_deprecated: bool = False,
+                    limit: int = 500) -> list[dict]:
+    """死节点扫描：既无有效出边也无有效入边的实体。
+
+    孤立实体不报错、不参与检索，只会在图里安静堆积，所以需要主动扫描。
+    典型成因：文档入库了但没有任何措施引用它、抽取出的实体关系没接上、资产退役后边被清空。
+    """
+    where = ['' if include_deprecated else "e.status <> 'deprecated'"]
+    params: list = []
+    if types:
+        where.append('e.type = ANY(%s)')
+        params.append(types)
+    cond = ' AND '.join(w for w in where if w)
+    params.append(limit)
+    return db.q(f"""SELECT e.id, e.type, e.key, e.name, e.status, e.created_at
+                    FROM kg_entities e
+                    WHERE {cond}
+                      AND NOT EXISTS (SELECT 1 FROM kg_relations r
+                                      WHERE r.status = 'active' AND (r.src = e.id OR r.dst = e.id))
+                    ORDER BY e.type, e.key
+                    LIMIT %s""", tuple(params))
+
+
 def stats() -> dict:
     return {
         "entities": db.q("SELECT type, count(*) n FROM kg_entities WHERE status<>'deprecated' GROUP BY type ORDER BY n DESC"),
@@ -335,6 +358,74 @@ def rebuild_doc_citations() -> dict:
 _UTC = dt.timezone.utc
 _QUAL_NAME = {"offshore": "出海资质", "climb": "登塔资质", "hv_electric": "高压电工资质"}
 _NEED_QUAL = {"offshore": "offshore", "climb": "climb", "hv": "hv_electric"}
+
+
+_ENV_NAME = {"climb": "登塔作业环境", "offshore": "出海作业环境", "hv": "高压作业环境"}
+
+
+# ----------------------------------------------------------------------------- 环境限值入图 (D05-D10 文档 D06 第 1 步)
+def sync_env() -> dict:
+    """把安全限值从 `ontology.SAFETY_LIMITS` 迁进图：每个作业类型一个 Env 节点（限值写在 props），
+    并按动作声明的 needs 建 `constrains` 边。幂等。
+
+    迁进图之后，「浪高 1.8 米能不能登塔」不再只能由 Python 判断：图里有限值，也有「限值约束了哪些动作」，
+    可以像其他问题一样被查询、被血缘追溯、被 SHACL 校验。
+    """
+    from ..ontology import FAULTS, SAFETY_LIMITS
+    envs: dict[str, int] = {}
+    for work, lim in SAFETY_LIMITS.items():
+        envs[work] = upsert_entity("Env", f"env:{work}", _ENV_NAME.get(work, work),
+                                   {"work_type": work, "rule_id": f"SAFE-{work}-WAVE", **lim})
+    m = 0
+    for f in FAULTS.values():
+        for c in f["causes"]:
+            for a in c["actions"]:
+                ae = get_entity("Action", a["key"])
+                if not ae:
+                    continue
+                for need in a.get("needs") or []:
+                    if need in envs:
+                        add_relation(envs[need], "constrains", ae["id"], source_type="expert",
+                                     source_id="SAFETY_LIMITS", source_locator=need)
+                        m += 1
+    return {"envs": len(envs), "constraints": m}
+
+
+def env_limits(work_type: str) -> Optional[dict]:
+    """从图里取某类作业的环境限值。图里没有则返回 None（不回落常量，避免掩盖同步问题）。"""
+    e = get_entity("Env", f"env:{work_type}")
+    if not e:
+        return None
+    p = dict(e.get("props") or {})
+    p.pop("work_type", None)
+    return p
+
+
+def blocked_by_env(wave_height: Optional[float] = None, wind_speed: Optional[float] = None,
+                   visibility_km: Optional[float] = None) -> list[dict]:
+    """环境限值 × 动作：返回被环境阻断的 (作业类型, 动作, 规则编号, 超限项)。
+
+    等价于文档里那条 SWRL：Env(?e) ∧ 超限(?e) ∧ constrains(?e,?a) → BlockedByEnv(?a)。
+    全部从图里读，不再读 Python 常量。
+    """
+    out: list[dict] = []
+    for e in db.q("SELECT id, key, name, props FROM kg_entities WHERE type='Env' AND status<>'deprecated' ORDER BY key"):
+        p = e["props"] or {}
+        over = []
+        if wave_height is not None and p.get("max_wave") is not None and wave_height > float(p["max_wave"]):
+            over.append(f"浪高 {wave_height} > {p['max_wave']}")
+        if wind_speed is not None and p.get("max_wind") is not None and wind_speed > float(p["max_wind"]):
+            over.append(f"风速 {wind_speed} > {p['max_wind']}")
+        if visibility_km is not None and p.get("min_visibility_km") is not None and visibility_km < float(p["min_visibility_km"]):
+            over.append(f"能见度 {visibility_km} < {p['min_visibility_km']}")
+        if not over:
+            continue
+        acts = db.q("""SELECT a.key, a.name FROM kg_relations r JOIN kg_entities a ON a.id=r.dst
+                       WHERE r.src=%s AND r.rel='constrains' AND r.status='active'""", (e["id"],))
+        out.append({"work_type": p.get("work_type") or e["key"].split(":")[-1], "env": e["key"],
+                    "rule_id": p.get("rule_id"), "exceeded": over,
+                    "blocked_actions": [{"key": a["key"], "name": a["name"]} for a in acts]})
+    return out
 
 
 def descendants(root_key: str, types: Optional[list[str]] = None, min_alarm_level: Optional[int] = None,

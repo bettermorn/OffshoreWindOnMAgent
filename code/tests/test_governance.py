@@ -60,3 +60,43 @@ def test_ontology_version_lifecycle():
             g.deprecate(ver)
     finally:
         db.x('DELETE FROM ontology_versions WHERE version=%s', (ver,))
+
+
+def test_content_hash_covers_ttl_files():
+    """D08：结构指纹必须覆盖 ontology.ttl 与 shapes.ttl，否则「只改 TTL 绕过评审」检不出来。"""
+    import pathlib
+
+    base = g.content_hash()
+    assert set(g._file_digests()) == {"ontology.ttl", "shapes.ttl"}
+    for name in ("ontology.ttl", "shapes.ttl"):
+        p = pathlib.Path(g.ONTOLOGY_DIR) / name
+        bak = p.read_text(encoding="utf-8")
+        try:
+            p.write_text(bak + "\n# 评审外改动\n", encoding="utf-8")
+            assert g.content_hash() != base, f"只改 {name} 时指纹未变化"
+        finally:
+            p.write_text(bak, encoding="utf-8")
+    assert g.content_hash() == base, "还原后指纹应回到原值"
+
+
+def test_drift_reports_changed_file():
+    """drift() 不只说「不一致」，还要指出是哪份文件变了。"""
+    import pathlib
+
+    ver = f'TEST-DRIFT-{int(time.time())}'
+    p = pathlib.Path(g.ONTOLOGY_DIR) / "shapes.ttl"
+    try:
+        g.propose(ver, 'alice', ['测试快照文件摘要'])
+        g.submit_review(ver)
+        g.approve(ver, 'bob')
+        assert g.drift()['drift'] is False
+        bak = p.read_text(encoding="utf-8")
+        try:
+            p.write_text(bak + "\n# 只改 SHACL\n", encoding="utf-8")
+            d = g.drift()
+            assert d['drift'] is True and d['changed_files'] == ['shapes.ttl']
+        finally:
+            p.write_text(bak, encoding="utf-8")
+        assert g.drift()['drift'] is False
+    finally:
+        db.x('DELETE FROM ontology_versions WHERE version=%s', (ver,))

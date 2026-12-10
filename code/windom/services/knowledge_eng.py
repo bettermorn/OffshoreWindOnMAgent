@@ -267,6 +267,11 @@ def activate(cand: dict, reviewer: str, *, auto: bool = False) -> dict:
                   reviewer=reviewer, confidence=cand["confidence"], status="active")
         kg.add_relation(case_id, "on_component", comp_ent["id"], **kw)
         kg.add_relation(case_id, "handles", f_ent["id"], **kw)
+        # 工单来源的案例：补一条 WorkOrder —result→ Case（这张工单的处理结果是这个案例）
+        if src_t == "workorder":
+            wo_ent = kg.get_entity("WorkOrder", str(src_id))
+            if wo_ent:
+                kg.add_relation(wo_ent["id"], "result", case_id, **kw)
         updated_freq = []
         for ck in norm["cause_keys"]:
             ce = kg.get_entity("Cause", ck)

@@ -43,7 +43,7 @@ def seed_all(*, backfill_minutes: int = 180, history_hours: int = 24, rng_seed: 
         _seed_knowledge_graph(farm_ids)
         out["docs"] = _seed_documents()
         out["history_wo"] = _seed_history_workorders(farm_ids, rng)
-        out["kg_sync"] = {**kg.sync_people(), **kg.sync_events(30)}
+        out["kg_sync"] = {**kg.sync_people(), **kg.sync_events(30), **kg.sync_env()}
         _seed_weather_ais_media(farm_ids, rng)
         _seed_periodic_plans(farm_ids, rng)
         _seed_golden(rng)

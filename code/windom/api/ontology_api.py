@@ -151,7 +151,7 @@ def timeline(asset: str, days: int = 30, kinds: Optional[str] = None, limit: int
 
 @router.post("/sync")
 def sync(p: security.Principal = Depends(need_l3)):
-    return J({**kg.sync_people(), **kg.sync_events(30)})
+    return J({**kg.sync_people(), **kg.sync_events(30), **kg.sync_env()})
 
 
 # ------------------------------------------------------------------ 6 对齐 / 血缘 / 版本

@@ -206,3 +206,45 @@ def test_every_fault_scenario_reaches_level2_even_at_low_wind():
             if not ok:
                 bad.append((sc, ws, round(val, 1), rule[6]))
     assert not bad, bad
+
+
+def test_orphan_entities_scan():
+    """D09 死节点扫描：找出既无有效出边也无有效入边的实体。"""
+    from windom.services import kg
+
+    rows = kg.orphan_entities()
+    keys = {r["key"] for r in rows}
+    # 有连通性的实体不应出现在孤立列表里
+    assert "GearboxOilTempHigh" not in keys
+    assert "SP-008" not in keys
+    # 按类型过滤
+    docs = kg.orphan_entities(types=["Document"])
+    assert all(r["type"] == "Document" for r in docs)
+    assert {r["key"] for r in docs} <= keys
+    # 新建一个完全不连边的实体，应被扫出来
+    eid = kg.upsert_entity("Cause", "T.orphan", "孤立原因")
+    try:
+        assert "T.orphan" in {r["key"] for r in kg.orphan_entities(types=["Cause"])}
+    finally:
+        db.x("DELETE FROM kg_entities WHERE id=%s", (eid,))
+
+
+def test_kg_relations_idempotent_with_unique_index():
+    """D09：同一 (rel,src,dst) 的有效边只能有一条；重复写入合并且不新增行。"""
+    from windom.services import kg
+
+    assert db.scalar("SELECT count(*) FROM pg_indexes WHERE indexname='kg_rel_active_unique'") == 1
+    f = kg.get_entity("Fault", "GearboxOilTempHigh")
+    c = kg.get_entity("Cause", "GearboxOilTempHigh.CoolerClogged")
+    sql = "SELECT count(*) FROM kg_relations WHERE rel='possible_cause' AND src=%s AND dst=%s"
+    before = db.scalar(sql, (f["id"], c["id"]))
+    try:
+        kg.add_relation(f["id"], "possible_cause", c["id"], props={"t_probe": 1})
+        kg.add_relation(f["id"], "possible_cause", c["id"], props={"t_probe2": 2})
+        assert db.scalar(sql, (f["id"], c["id"])) == before
+        props = db.q1("SELECT props FROM kg_relations WHERE rel='possible_cause' AND src=%s AND dst=%s",
+                      (f["id"], c["id"]))["props"]
+        assert props.get("t_probe") == 1 and props.get("t_probe2") == 2
+    finally:
+        db.x("UPDATE kg_relations SET props = props - 't_probe' - 't_probe2' "
+             "WHERE rel='possible_cause' AND src=%s AND dst=%s", (f["id"], c["id"]))

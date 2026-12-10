@@ -12,17 +12,23 @@
 
 # === CQ-01 === expect: 4
 # 齿轮箱油温过高有哪些可能原因？
-# 答案形态：原因列表，应为 4 项。
+# 答案形态：原因列表 + 规程引用（每个原因的措施依据哪份文档哪一节），应为 4 行。
+# 引用用 GROUP_CONCAT 聚合成一列，避免 join 把 4 个原因拆成多行。
 PREFIX wind: <https://windom.local/ontology#>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
-SELECT ?cause ?causeLabel
+SELECT ?cause ?causeLabel (GROUP_CONCAT(DISTINCT CONCAT(?docNo, " §", ?section); separator="；") AS ?cites)
 WHERE {
     ?fault a wind:Fault ;
            rdfs:label ?faultLabel ;
            wind:possibleCause ?cause .
     FILTER(STR(?faultLabel) = "齿轮箱油温过高")
-    ?cause rdfs:label ?causeLabel .
+    ?cause rdfs:label ?causeLabel ;
+           wind:hasRemedy ?action .
+    ?action wind:citesDocument ?doc ;
+            wind:citesSection ?section .
+    ?doc wind:documentNumber ?docNo .
 }
+GROUP BY ?cause ?causeLabel
 ORDER BY ?causeLabel
 
 
@@ -47,18 +53,21 @@ ORDER BY ?causeLabel ?checkItemLabel
 
 # === CQ-03 === expect: 1
 # 处理「冷却器堵塞」需要哪些备件？
-# 答案形态：措施 + 备件编号；验收要求返回「清理冷却器滤网」与 SP-008。
+# 答案形态：措施 + 备件编号 + 规程引用；验收要求返回「清理冷却器滤网」与 SP-008。
 PREFIX wind: <https://windom.local/ontology#>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
-SELECT ?actionLabel ?partCode ?partLabel
+SELECT ?actionLabel ?partCode ?partLabel ?documentNumber ?section
 WHERE {
     ?cause rdfs:label ?causeLabel ;
            wind:hasRemedy ?action .
     FILTER(STR(?causeLabel) = "冷却器堵塞")
     ?action rdfs:label ?actionLabel ;
-            wind:needsPart ?part .
+            wind:needsPart ?part ;
+            wind:citesDocument ?doc ;
+            wind:citesSection ?section .
     ?part rdfs:label ?partLabel ;
           wind:partCode ?partCode .
+    ?doc wind:documentNumber ?documentNumber .
 }
 ORDER BY ?partCode
 
@@ -80,17 +89,20 @@ WHERE {
 
 # === CQ-05 === expect: 1
 # 哪些措施用到了库存为 0 的备件？
-# 答案形态：措施 + 备件 + 库存（含交期）；验收要求返回「孔探检查并评估更换轴承」与 SP-021（库存 0，交期 30 天）。
+# 答案形态：措施 + 备件 + 库存（含交期）+ 规程引用；验收要求返回「孔探检查并评估更换轴承」与 SP-021（库存 0，交期 30 天）。
 PREFIX wind: <https://windom.local/ontology#>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
-SELECT ?actionLabel ?partCode ?partLabel ?stockQuantity ?leadTimeDays
+SELECT ?actionLabel ?partCode ?partLabel ?stockQuantity ?leadTimeDays ?documentNumber ?section
 WHERE {
     ?action wind:needsPart ?part ;
-            rdfs:label ?actionLabel .
+            rdfs:label ?actionLabel ;
+            wind:citesDocument ?doc ;
+            wind:citesSection ?section .
     ?part wind:stockQuantity ?stockQuantity ;
           wind:partCode ?partCode ;
           wind:leadTimeDays ?leadTimeDays ;
           rdfs:label ?partLabel .
+    ?doc wind:documentNumber ?documentNumber .
     FILTER(?stockQuantity = 0)
 }
 ORDER BY ?partCode

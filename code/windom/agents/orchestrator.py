@@ -195,6 +195,10 @@ class TaskRunner:
                 "component": comp, "fault_key": fault, "by": intent["by"],
                 "ontology": nlu.ontology_route(text, assets, comp, fault)}
         self.state["perception"] = info
+        # 把路由结果接成软白名单：算出来的工具集写进任务上下文，越界调用只记 warn（见 tools/registry.py）
+        routed = set(info["ontology"].get("tools") or [])
+        if routed:
+            self.ctx.allowed_tools = routed
         self.emit("orchestrator", "perceive", info)
         db.update("agent_tasks", "id", self.task_id, {"intent": J(info)})
         return info

@@ -245,16 +245,34 @@ def cross_farm_dispatch(farm_codes: list[str]) -> dict:
 
 
 # ---------------------------------------------------------------- 安全合规
+def _env_limits(need: str) -> tuple[Optional[dict], Optional[str]]:
+    """取作业限值：优先读图里的 Env 节点（D06：限值已从常量迁入图），图里没有才回落常量。
+
+    返回 (限值, 来源)。来源会写进结果，便于发现「图没同步」而不是悄悄用常量兜住。
+    """
+    from . import kg
+    try:
+        g = kg.env_limits(need)
+    except Exception:  # 图不可用（未初始化等）时不让安全判定失败
+        g = None
+    if g and g.get("max_wave") is not None:
+        return g, "graph"
+    lim = SAFETY_LIMITS.get(need)
+    return lim, ("constant" if lim else None)
+
+
 def safety_check(farm_id: int, needs: list[str], window: Optional[dict], team: dict, risky_actions: list[str],
                  permit_status: Optional[dict] = None) -> dict:
     """安全 Agent 的合规检查: 海况/资质/作业票/L3 动作。返回 verdict ∈ pass | conditional | veto。"""
     reasons, conditions, vetoes = [], [], []
-    req_permits = sorted({SAFETY_LIMITS[n]["permit"] for n in needs if n in SAFETY_LIMITS})
+    limits, sources = {}, {}
     for n in needs:
-        lim = SAFETY_LIMITS.get(n)
+        lim, src = _env_limits(n)
         if not lim:
             continue
+        limits[n], sources[n] = lim, src
         reasons.append(f"{n}作业限值：浪高≤{lim['max_wave']}m、风速≤{lim['max_wind']}m/s、能见度≥{lim['min_visibility_km']}km")
+    req_permits = sorted({limits[n]["permit"] for n in limits if limits[n].get("permit")})
     if needs and not window:
         vetoes.append("未来可预报时段内无满足海况限值的作业窗口")
     elif window:
@@ -275,4 +293,4 @@ def safety_check(farm_id: int, needs: list[str], window: Optional[dict], team: d
         conditions.extend(vetoes)
         vetoes = []
     return {"verdict": verdict, "vetoes": vetoes, "conditions": conditions, "limits": reasons, "required_permits": req_permits,
-            "l3_actions": risky_actions}
+            "l3_actions": risky_actions, "limits_source": sources}

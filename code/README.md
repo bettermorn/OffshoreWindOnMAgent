@@ -36,7 +36,7 @@ python3 manage.py serve        # 首次启动自动建库(windom_agent)/建表/�
 
 ```
 code/
-├── manage.py                  # 管理入口: initdb/seed/serve/check/inject/restock/reset
+├── manage.py                  # 管理入口: initdb/seed/serve/check/inject/restock/reset/orphans/rdf
 ├── DEMO.md                    # 分角色演示手册
 ├── config.env                 # 本地配置：密钥与数据库参数（已在 .gitignore，不要提交）
 ├── config.env.example         # 配置模板：复制为 config.env 后填写真实值
@@ -74,6 +74,22 @@ code/
 | 持续改进闭环 | `services/improve.py`：反馈收集 → RCA → 参数校准 → 黄金集门禁（≥85%）→ 灰度/全量，≤30 天周期 |
 | 审计与追溯 | `audit_log` 哈希链 + 触发器禁止 UPDATE/DELETE；`/audit/verify` 校验 |
 | 规范指标达标表 | `/api/v1/kpi/compliance` 与「报表中心」 |
+
+## 依据 `D05到D10_海上风电落地.md` 落地的改动
+
+那份文档逐域列出了 D05–D10 的缺口，并在末尾给了优先级（“如果只做三件事”）。这里记录已经做掉的部分及其位置，便于对照。
+
+| 文档建议 | 落地内容 | 位置 |
+| --- | --- | --- |
+| **第一件**：结构指纹覆盖 `ontology.ttl` 与 `shapes.ttl`（半天） | `content_hash()` 改为「Python 类型/关系声明 + 两个 TTL 的文件摘要」三者的并集；`drift()` 额外返回 `changed_files`，指出具体是哪份变了 | `services/ontology_gov.py`；版本表新增 `snapshot_files` 列（`schema.sql` 末尾的增量段） |
+| **第二件**：补 `Env` 实例与 `constrains` 边，限值从 Python 迁进图（一天） | 新增 `kg.sync_env()`：每个作业类型一个 `Env` 节点（限值写在 props），按动作声明的 `needs` 建 `constrains` 边；`kg.env_limits()` / `kg.blocked_by_env()` 从图里答限值问题（等价于文档里那条 SWRL）；`safety_check()` 优先读图，读不到才回落常量，并把来源写进 `limits_source` | `services/kg.py`、`services/resources.py` |
+| **第二件**（续）：补 `result` 边 | 工单来源的案例入图时补 `WorkOrder —result→ Case` | `services/knowledge_eng.py::activate` |
+| **第三件**：把 `ontology_route()` 接成软白名单（半天） | `TaskCtx.allowed_tools` 承载路由结果；`registry.call()` 越界时写 `route_warn` 事件与 `tool_off_route` 审计，**不拦截**（路由可能漏判，先观测再决定是否转硬） | `tools/registry.py`、`agents/orchestrator.py::perceive` |
+| D09：死节点治理 | 新增 `kg.orphan_entities()` 与 `manage.py orphans`；首次运行就扫出 2 个孤立规程（`SAF-OFF-001`、`STD-32128`，没有任何措施引用） | `services/kg.py`、`manage.py` |
+| D09：幂等写入的数据库级保证 | `kg_relations` 加部分唯一索引 `(rel, src, dst) WHERE status='active' AND valid_to IS NULL`；应用层「已有则合并 props」+ 索引兜底 | `schema.sql` |
+| D10：统一评测口径 + 根因分类 | `run_eval.py` 增加 `not_found / wrong_answer / spec_conflict / not_implemented` 四类；`queries.rq` 的 CQ-01/03/05 补引用投影，`OA-CQ` 的验收标准同步 | `docs/oa/eval/run_eval.py`、`ontology/queries.rq`、`docs/oa/OA-CQ-v0.1.md` |
+
+**没有按文档建议做的**（文档本身也建议缓做）：`RELATION_SPEC` 从 TTL 加载（牵动十几处 import，属重构）；引入推理机（规则不到 50 条时手写递归更划算）；KGE、流式管道、社区发现与社区摘要。
 
 ## 检索架构：是 GraphRAG 还是 RAG
 
@@ -347,13 +363,15 @@ python3 scripts/check_ontology.py --query CQ-05
 ## 测试
 
 ```bash
-python3 -m pytest tests/test_unit.py -q                 # 35 项单元测试（含 WORM、边缘缓存、护栏、贝叶斯排序、本体约束）
-python3 -m pytest tests/test_cq.py tests/test_patterns.py -q   # 10 项：CQ 回归与覆盖率、三个设计模式
-python3 -m pytest tests/test_tools_route.py tests/test_governance.py -q   # 11 项：工具参数本体类型与路由、freq 先验/对齐/血缘/版本
+python3 -m pytest tests/test_unit.py -q                 # 37 项单元测试（含 WORM、边缘缓存、护栏、贝叶斯排序、本体约束、死节点、幂等索引）
+python3 -m pytest tests/test_cq.py tests/test_patterns.py -q   # 13 项：CQ 回归与覆盖率、三个设计模式、环境限值入图
+python3 -m pytest tests/test_tools_route.py tests/test_governance.py -q   # 15 项：工具本体类型与软白名单路由、freq 先验/对齐/血缘/版本/指纹覆盖 TTL
 python3 -m pytest tests/test_ontology_api.py -q         # 12 项：本体 API（返回、权限、风场 ABAC、版本流程、RDF 接口及依赖缺失降级），无需启动服务
 python3 -m pytest tests/test_rdf.py -q                  # 16 项：RDF 导出与 SHACL 校验示范（需 rdflib、pyshacl，未安装则跳过）
-python3 -m pytest tests/test_guardrails.py -q           # 29 项：规则清单、输入拦截、输出改写、风险分级、护栏 API
+python3 -m pytest tests/test_guardrails.py -q           # 30 项：规则清单、输入拦截、输出改写、风险分级、护栏 API
 python3 scripts/check_ontology.py                       # 赛道 A 本体自检：SHACL + 6 条 CQ（独立于 pytest，退出码可接 CI）
+python3 manage.py orphans                               # 死节点扫描（D09）
+python3 docs/oa/eval/run_eval.py --mode all              # 评测：本体 + 护栏 + 智能体（需先起服务）
 python3 manage.py serve &                               # 另开终端
 python3 -m pytest tests/test_e2e_api.py -q              # 19 项端到端（真实 PostgreSQL + DeepSeek）
 node tests/frontend_smoke.js                            # 前端全部视图冒烟（含本体能力 8 个标签页）

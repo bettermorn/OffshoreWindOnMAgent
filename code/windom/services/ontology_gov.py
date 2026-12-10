@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+from pathlib import Path
 from typing import Optional
 
 from .. import db, ontology as ont
@@ -17,6 +18,11 @@ from . import kg
 
 MATCH_KINDS = ('exactMatch', 'closeMatch', 'broadMatch', 'narrowMatch')
 UTC = dt.timezone.utc
+
+# 本体真相源：三份文件共同构成结构指纹。只改 TTL 不改 Python 时，指纹也必须变，
+# 否则「绕过评审改本体」会漏检（D05-D10 文档 D08 节）。
+ONTOLOGY_DIR = Path(__file__).resolve().parents[2] / 'ontology'
+TRUTH_FILES = ('ontology.ttl', 'shapes.ttl')
 
 
 # ------------------------------------------------------------------ 对齐
@@ -95,9 +101,25 @@ def export_prov(limit: int = 200, source_type: Optional[str] = None) -> dict:
 _ALLOWED = {'draft': {'in_review'}, 'in_review': {'effective', 'draft'}, 'effective': {'deprecated'}}
 
 
+def _file_digests() -> dict[str, str]:
+    """TTL 真相源的内容摘要。文件缺失时记 'missing'，这样「删掉文件」也算一次变更。"""
+    out: dict[str, str] = {}
+    for name in TRUTH_FILES:
+        p = ONTOLOGY_DIR / name
+        out[name] = hashlib.sha256(p.read_bytes()).hexdigest()[:16] if p.exists() else 'missing'
+    return out
+
+
 def content_hash() -> str:
+    """结构指纹：Python 侧的类型/关系声明 + 两个 TTL 真相源的并集。
+
+    三者任一处变化，指纹都会变。这样 `drift()` 才能覆盖「只改 TTL 绕过评审」这一类。
+    注意：TTL 按内容做摘要（而非解析后比对），注释变动也会计入——这是有意的，
+    注释里的口径说明同样属于需要评审的本体内容。
+    """
     payload = {'entities': sorted(ont.ENTITY_TYPES),
-               'relations': {k: [v[0], sorted(v[1]), sorted(v[2])] for k, v in sorted(ont.RELATION_SPEC.items())}}
+               'relations': {k: [v[0], sorted(v[1]), sorted(v[2])] for k, v in sorted(ont.RELATION_SPEC.items())},
+               'files': _file_digests()}
     return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -114,13 +136,15 @@ def _check(row: dict, to: str) -> None:
 
 
 def propose(version: str, author: str, changes: list[str]) -> dict:
-    return db.insert('ontology_versions', {'version': version, 'author': author, 'changes': J(changes), 'snapshot_hash': content_hash()})
+    return db.insert('ontology_versions', {'version': version, 'author': author, 'changes': J(changes),
+                                          'snapshot_hash': content_hash(), 'snapshot_files': J(_file_digests())})
 
 
 def submit_review(version: str) -> dict:
     r = _get(version)
     _check(r, 'in_review')
-    db.x("UPDATE ontology_versions SET status='in_review', snapshot_hash=%s WHERE id=%s", (content_hash(), r['id']))
+    db.x("UPDATE ontology_versions SET status='in_review', snapshot_hash=%s, snapshot_files=%s WHERE id=%s",
+         (content_hash(), J(_file_digests()), r['id']))
     return _get(version)
 
 
@@ -154,8 +178,14 @@ def current() -> Optional[dict]:
 
 
 def drift() -> dict:
-    '''ontology.py 当前内容与生效版本快照比对：不一致说明有未经评审的本体变更。'''
+    '''ontology.py 与 TTL 真相源的整体内容，同生效版本快照比对：不一致说明有未经评审的本体变更。'''
     cur = current()
     now_hash = content_hash()
-    return {'current': cur['version'] if cur else None, 'snapshot_hash': cur['snapshot_hash'] if cur else None,
-            'content_hash': now_hash, 'drift': bool(cur) and cur['snapshot_hash'] != now_hash}
+    out = {'current': cur['version'] if cur else None, 'snapshot_hash': cur['snapshot_hash'] if cur else None,
+           'content_hash': now_hash, 'drift': bool(cur) and cur['snapshot_hash'] != now_hash,
+           'files': _file_digests()}
+    # 快照里存了当时的文件摘要时，指出具体是哪份变了（老快照该字段为空，跳过）
+    snap_files = (cur or {}).get('snapshot_files') or None
+    if snap_files:
+        out['changed_files'] = sorted(k for k, v in out['files'].items() if snap_files.get(k) != v)
+    return out

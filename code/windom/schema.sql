@@ -605,3 +605,17 @@ CREATE TABLE IF NOT EXISTS sim_faults (
     ramp_minutes DOUBLE PRECISION NOT NULL DEFAULT 20,
     active BOOLEAN NOT NULL DEFAULT TRUE
 );
+
+-- ============================================================================
+-- 增量变更（对已有库生效；initdb 可重复执行）
+-- ============================================================================
+
+-- 结构指纹覆盖 TTL 真相源后，记录立项/送审时的文件摘要，使 drift() 能指出具体哪份文件变了
+ALTER TABLE ontology_versions ADD COLUMN IF NOT EXISTS snapshot_files JSONB NOT NULL DEFAULT '{}';
+
+-- 幂等写入的数据库级保证（D09）：同一 (rel, src, dst) 在「有效且未失效」状态下只允许一条。
+-- add_relation() 已经在应用层做「已有则合并 props」；这条索引是最后一道兜底，
+-- 防止并发或旁路写入产生重复边。注意只约束有效边，历史（已失效/已弃用）不在此列。
+CREATE UNIQUE INDEX IF NOT EXISTS kg_rel_active_unique
+    ON kg_relations (rel, src, dst)
+    WHERE status = 'active' AND valid_to IS NULL;

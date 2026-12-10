@@ -65,3 +65,41 @@ def test_cq04_who_can_perform_with_expiry():
     r2 = kg.who_can_perform("RefillTrOil", on_date=later.astimezone(UTC))
     assert first["code"] not in {p["code"] for p in r2["people"]}
     assert kg.who_can_perform("NoSuchAction")["people"] == []
+
+
+def test_env_limits_hydrated_into_graph():
+    """D06 第 1 步：安全限值从 Python 常量迁进图，Env 有实例、constrains 有边。"""
+    from windom.ontology import SAFETY_LIMITS
+    r = kg.sync_env()
+    assert r["envs"] == len(SAFETY_LIMITS) and r["constraints"] > 0
+    assert kg.sync_env() == r, "sync_env 应幂等"
+    for work, lim in SAFETY_LIMITS.items():
+        got = kg.env_limits(work)
+        assert got is not None, f"{work} 未入图"
+        for f in ("max_wave", "max_wind", "min_visibility_km", "permit", "quals"):
+            assert got[f] == lim[f], f"{work}.{f} 图与常量不一致"
+    assert kg.env_limits("no_such_work") is None
+
+
+def test_env_constrains_actions_and_blocks():
+    """SWRL 等价：Env 限值 × constrains 边 → 哪些动作被环境阻断。"""
+    kg.sync_env()
+    blocked = kg.blocked_by_env(wave_height=1.8)
+    assert {b["work_type"] for b in blocked} == {"climb", "offshore"}  # 高压作业限值 2.0m，1.8m 不阻断
+    climb = next(b for b in blocked if b["work_type"] == "climb")
+    assert climb["rule_id"] == "SAFE-climb-WAVE" and "浪高 1.8 > 1.5" in climb["exceeded"][0]
+    assert "CleanFilter" in {a["key"] for a in climb["blocked_actions"]}
+    assert kg.blocked_by_env(wave_height=1.4) == []
+    assert {b["work_type"] for b in kg.blocked_by_env(wind_speed=13.5)} == {"climb", "offshore"}
+
+
+def test_safety_check_prefers_graph_limits():
+    """作业限值判定优先读图；图不可用时才回落常量，且来源可观测。"""
+    from windom.services import resources
+    kg.sync_env()
+    now = dt.datetime.now(UTC)
+    w = {"start": now, "end": now + dt.timedelta(hours=6), "max_wave": 1.2}
+    r = resources.safety_check(1, ["climb"], w, {"missing_quals": []}, [])
+    assert r["limits_source"] == {"climb": "graph"}
+    assert r["required_permits"] == ["climb"]
+    assert resources.safety_check(1, ["no_such"], w, {}, [])["limits_source"] == {}

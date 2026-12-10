@@ -29,6 +29,9 @@ def main() -> int:
     rd.add_argument("what", nargs="?", default="data", choices=["data", "ontology", "shapes"])
     rd.add_argument("fmt", nargs="?", default="turtle", choices=["turtle", "json-ld"])
     rd.add_argument("--sample", action="store_true", help="validate 时改用故意写错的示范数据（不写库）")
+    op = sub.add_parser("orphans", help="死节点扫描：列出既无有效出边也无有效入边的实体（D09）")
+    op.add_argument("--type", dest="otypes", help="只看某些类型，逗号分隔，如 Document,Action")
+    op.add_argument("--limit", type=int, default=200)
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -75,6 +78,16 @@ def main() -> int:
     elif args.cmd == "inject":
         from windom.services import faults
         print(faults.inject(args.asset, args.scenario, args.ramp))
+    elif args.cmd == "orphans":
+        from windom.services import kg
+        types = [t.strip() for t in args.otypes.split(",")] if args.otypes else None
+        rows = kg.orphan_entities(types, limit=args.limit)
+        print(f"孤立实体 {len(rows)} 个" + (f"（类型 {types}）" if types else ""))
+        for r in rows:
+            print(f"  {r['type']:14s}{r['key']:28s}{r['name'] or ''}")
+        if rows:
+            print("提示：孤立实体不参与检索，通常是「入库了但没接上关系」，或引用被弃用后悬空。")
+        return 0
     elif args.cmd == "rdf":
         try:
             from windom import rdf

@@ -39,3 +39,39 @@ def test_ontology_route_spare_and_empty():
     assert "SparePart" in r["concepts"] and "spare_query" in r["tools"]
     e = nlu.ontology_route("你好")
     assert e["concepts"] == {} and e["tools"] == []
+
+
+def test_route_tools_are_soft_whitelist():
+    """路由结果接成软白名单：越界调用记录 route_warn 与审计，但不拦截（可观测，不误伤）。"""
+    from windom import security
+    from windom.tools.registry import TaskCtx
+
+    events = []
+    ctx = TaskCtx(task_id=None, trace_id="t-route", principal=security.SYSTEM, farm_code="EH-01",
+                  emit=lambda agent, typ, payload: events.append((typ, payload)),
+                  allowed_tools={"kg_query", "safety_rule_eval"})
+    # 越界：doc_search 不在路由给的集合内，仍应成功
+    out = registry.call("retrieval", "doc_search", {"query": "齿轮箱油温"}, ctx)
+    assert out is not None
+    warns = [p for t, p in events if t == "route_warn"]
+    assert warns and warns[-1]["tool"] == "doc_search" and warns[-1]["allowed"] == ["kg_query", "safety_rule_eval"]
+    assert "未拦截" in warns[-1]["reason"]
+
+    # 在白名单内：不应产生 warn
+    events.clear()
+    ctx.allowed_tools = {"doc_search"}
+    registry.call("retrieval", "doc_search", {"query": "齿轮箱油温"}, ctx)
+    assert [t for t, _ in events if t == "route_warn"] == []
+
+
+def test_no_route_no_warn():
+    """路由为空时不设白名单，避免把正常请求当成越界（ontology_route('你好') 返回空）。"""
+    from windom import security
+    from windom.tools.registry import TaskCtx
+
+    events = []
+    ctx = TaskCtx(task_id=None, trace_id="t-route2", principal=security.SYSTEM,
+                  emit=lambda agent, typ, payload: events.append((typ, payload)))
+    assert ctx.allowed_tools is None
+    registry.call("retrieval", "doc_search", {"query": "齿轮箱油温"}, ctx)
+    assert [t for t, _ in events if t == "route_warn"] == []

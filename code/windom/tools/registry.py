@@ -59,6 +59,9 @@ class TaskCtx:
     tool_calls: int = 0
     steps: int = 0
     cancel_check: Callable[[], None] = lambda: None
+    # 本体路由给出的建议工具集（软白名单）：不在其中只记 warn，不拒绝。
+    # 原因是路由可能漏判（ontology_route("你好") 返回空），硬拒会把正常请求挡掉。
+    allowed_tools: Optional[set[str]] = None
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def check_quota(self, kind: str = "step") -> None:
@@ -142,6 +145,12 @@ class Registry:
         if tool.perm and not ctx.principal.can(tool.perm):
             security.audit(ctx.task_id, ctx.trace_id, agent, "tool_denied", {"tool": name, "reason": f"用户缺少权限 {tool.perm}"})
             raise PermissionDenied(f"用户角色 {ctx.principal.role} 无权限 {tool.perm}（工具 {name}）")
+        # 软白名单：本体路由算出的建议工具集。越界不拦住，只记 warn，用来观测路由的漏判率。
+        if ctx.allowed_tools and name not in ctx.allowed_tools:
+            security.audit(ctx.task_id, ctx.trace_id, agent, "tool_off_route",
+                           {"tool": name, "allowed": sorted(ctx.allowed_tools), "policy": "soft"})
+            ctx.emit(agent, "route_warn", {"tool": name, "allowed": sorted(ctx.allowed_tools),
+                                           "reason": "工具不在本体路由给出的范围内（软白名单，未拦截）"})
         ctx.check_quota("tool")
         if self._breaker_open(name):
             raise ToolError(f"工具 {name} 连续失败，熔断中，请稍后重试")

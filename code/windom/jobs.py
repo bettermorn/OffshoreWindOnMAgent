@@ -126,11 +126,13 @@ class Scheduler:
         return {"settled": n, "_record": bool(n)}
 
     def job_kg_sync(self) -> dict:
-        """本体设计模式同步（docs/本体应用.md 6.3）：人员/资质与告警、工单事件写入图谱（幂等）。"""
+        """本体设计模式同步（docs/本体应用.md 6.3）：人员/资质、环境限值与告警、工单事件写入图谱（幂等）。"""
         from .services import kg
         p = kg.sync_people()
         e = kg.sync_events(days=7)
-        return {"people": p["people"], "alarms": e["alarms"], "workorders": e["workorders"]}
+        v = kg.sync_env()
+        return {"people": p["people"], "alarms": e["alarms"], "workorders": e["workorders"],
+                "envs": v["envs"], "env_constraints": v["constraints"]}
 
     def job_reports(self) -> dict:
         from .services import reports

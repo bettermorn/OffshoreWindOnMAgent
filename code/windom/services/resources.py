@@ -261,6 +261,33 @@ def _env_limits(need: str) -> tuple[Optional[dict], Optional[str]]:
     return lim, ("constant" if lim else None)
 
 
+def env_violations(needs: list[str], wave: Optional[float] = None, wind: Optional[float] = None,
+                   visibility_km: Optional[float] = None) -> dict:
+    """作业限值判定（CQ-06）：限值优先读图里的 Env 节点，图里没有才回落常量。
+
+    与 `ontology.safety_violations` 的规则命名保持一致（SAFE-<need>-WAVE/WIND/VIS），
+    额外返回每项的来源，便于前端显示「这条限值是从图里读的还是常量」。
+    """
+    violations: list[dict] = []
+    sources: dict[str, Optional[str]] = {}
+    limits: dict[str, dict] = {}
+    for n in needs:
+        lim, src = _env_limits(n)
+        if not lim:
+            continue
+        limits[n], sources[n] = lim, src
+        if wave is not None and wave > lim["max_wave"]:
+            violations.append({"rule": f"SAFE-{n}-WAVE", "need": n, "limit": lim["max_wave"], "source": src,
+                               "reason": f"浪高 {wave}m 超过 {n} 作业限值 {lim['max_wave']}m"})
+        if wind is not None and wind > lim["max_wind"]:
+            violations.append({"rule": f"SAFE-{n}-WIND", "need": n, "limit": lim["max_wind"], "source": src,
+                               "reason": f"风速 {wind}m/s 超过 {n} 作业限值 {lim['max_wind']}m/s"})
+        if visibility_km is not None and visibility_km < lim["min_visibility_km"]:
+            violations.append({"rule": f"SAFE-{n}-VIS", "need": n, "limit": lim["min_visibility_km"], "source": src,
+                               "reason": f"能见度 {visibility_km}km 低于 {n} 作业限值 {lim['min_visibility_km']}km"})
+    return {"violations": violations, "sources": sources, "limits": limits}
+
+
 def safety_check(farm_id: int, needs: list[str], window: Optional[dict], team: dict, risky_actions: list[str],
                  permit_status: Optional[dict] = None) -> dict:
     """安全 Agent 的合规检查: 海况/资质/作业票/L3 动作。返回 verdict ∈ pass | conditional | veto。"""

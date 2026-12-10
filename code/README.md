@@ -254,12 +254,14 @@ code/
   - 版本：表 `ontology_versions`，生命周期为 草稿、评审、生效、废弃，评审人不能是提案人；`drift()` 比对 `ontology.py` 当前内容与生效版本快照。
   - 说明：`seed_default_mappings()` 目前需手动调用（也可在前端「本体能力 → 对齐·血缘·版本」点「写入默认映射」），尚未接入初始化。
 - **前端与 API**：左侧导航「🧬 本体能力」把以上能力做成 8 个标签页（能力问句、类型约束、作业限值、资质有效期、部件树与时间线、对齐·血缘·版本、工具类型与路由、RDF / SHACL 示范）。接口在 `/api/v1/ontology/*`（实现见 `windom/api/ontology_api.py`），登录即可只读访问；涉及具体资产的查询按风场做 ABAC 校验；同步入图、写入默认映射、本体版本的提案/评审等写操作需 `approve:L3` 权限，且提案人不能评审自己的版本。
+- **`D05到D10` 那批改动的界面落点**：作业限值页显示每条的来源（图谱/常量回落）与「约束了哪些动作」，判定结果标出依据来自图；版本页在 `drift()` 为真时点出**具体哪份文件变了**；「对齐·血缘·版本」页新增「图谱健康 · 死节点」块；对话流把软白名单的越界调用显示为「⚠ 越界 · 调用了 X，但路由只给了 …（未拦截）」。没有界面的只有 `kg_relations` 的唯一索引（数据库约束，本就无 UI）与评测脚本。
 
 | 接口 | 用途 |
 | --- | --- |
 | `GET /summary` `GET /cq` | 概览；能力问句与覆盖率 |
 | `GET /schema` `POST /check-relation` | 关系声明；校验一条关系 |
-| `GET /safety-limits` `GET /safety-check` | 作业限值；判定一次作业 |
+| `GET /safety-limits` `GET /safety-check` | 作业限值（每项标出来源 `graph`/`constant`、`Env` 节点键、以及该限值约束了哪些动作）；判定一次作业（返回违规项及其来源） |
+| `GET /kg-health` | 死节点扫描：孤立实体清单与总数（D09） |
 | `GET /qualifications` | 谁持有某资质 / 谁能执行某措施（可指定日期） |
 | `GET /descendants` `GET /timeline` `POST /sync` | 部件递归、事件时间线；同步入图 |
 | `GET /mappings` `POST /mappings/seed` `GET /provenance` | 对齐映射；PROV-O 血缘 |

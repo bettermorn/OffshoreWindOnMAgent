@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from .. import cq, db, ontology as ont, security
 from ..agents import nlu
-from ..services import kg, ontology_gov as gov
+from ..services import kg, ontology_gov as gov, resources
 from ..tools import defs  # noqa: F401  触发工具注册
 from ..tools.registry import PermissionDenied, registry
 
@@ -102,7 +102,17 @@ def check_relation(req: CheckReq, p: security.Principal = Depends(current)):
 # ------------------------------------------------------------------ 3 作业限值
 @router.get("/safety-limits")
 def safety_limits(p: security.Principal = Depends(current)):
-    return J({"limits": ont.SAFETY_LIMITS, "l3_keywords": ont.L3_KEYWORDS})
+    """限值优先取图里的 Env 节点（D06 已把限值迁进图），并标出每条的来源与它约束了哪些动作。"""
+    limits: dict[str, dict] = {}
+    for k, v in ont.SAFETY_LIMITS.items():
+        g = kg.env_limits(k)
+        lim = dict(g) if g else dict(v)
+        lim["source"] = "graph" if g else "constant"
+        lim["env_key"] = f"env:{k}" if g else None
+        lim["constrained_actions"] = kg.env_constrained_actions(k)
+        limits[k] = lim
+    return J({"limits": limits, "l3_keywords": ont.L3_KEYWORDS,
+              "graph_synced": all(v["source"] == "graph" for v in limits.values())})
 
 
 @router.get("/safety-check")
@@ -112,8 +122,17 @@ def safety_check(needs: str, wave: Optional[float] = None, wind: Optional[float]
     bad = [n for n in lst if n not in ont.SAFETY_LIMITS]
     if not lst or bad:
         raise HTTPException(400, f"作业类型无效{bad or ''}，可选 {list(ont.SAFETY_LIMITS)}")
-    v = ont.safety_violations(lst, wave, wind, visibility_km)
-    return J({"needs": lst, "allowed": not v, "violations": v})
+    r = resources.env_violations(lst, wave, wind, visibility_km)
+    return J({"needs": lst, "allowed": not r["violations"], "violations": r["violations"], "sources": r["sources"]})
+
+
+# ------------------------------------------------------------------ 3b 图谱健康
+@router.get("/kg-health")
+def kg_health(p: security.Principal = Depends(current)):
+    """死节点扫描（D09）：既无有效出边也无有效入边的实体。"""
+    rows = kg.orphan_entities(limit=500)
+    return J({"orphans": rows, "orphan_count": len(rows),
+              "total": db.scalar("SELECT count(*) FROM kg_entities WHERE status<>'deprecated'")})
 
 
 # ------------------------------------------------------------------ 4 资质与证书有效期

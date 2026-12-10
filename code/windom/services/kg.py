@@ -401,6 +401,16 @@ def env_limits(work_type: str) -> Optional[dict]:
     return p
 
 
+def env_constrained_actions(work_type: str) -> list[dict]:
+    """该作业类型的限值约束了哪些动作（沿 constrains 边）。前端用它显示「这条限值管着什么」。"""
+    e = get_entity("Env", f"env:{work_type}")
+    if not e:
+        return []
+    return [{"key": r["key"], "name": r["name"]} for r in db.q(
+        """SELECT a.key, a.name FROM kg_relations r JOIN kg_entities a ON a.id=r.dst
+           WHERE r.src=%s AND r.rel='constrains' AND r.status='active' ORDER BY a.key""", (e["id"],))]
+
+
 def blocked_by_env(wave_height: Optional[float] = None, wind_speed: Optional[float] = None,
                    visibility_km: Optional[float] = None) -> list[dict]:
     """环境限值 × 动作：返回被环境阻断的 (作业类型, 动作, 规则编号, 超限项)。

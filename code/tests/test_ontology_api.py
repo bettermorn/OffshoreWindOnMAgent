@@ -60,6 +60,29 @@ def test_safety_check(op):
     assert C.get(P + "/safety-limits", headers=op).json()["limits"]["climb"]["max_wave"] == 1.5
 
 
+def test_safety_limits_sourced_from_graph(op):
+    """D06：限值已入图，接口要标出来源与它约束了哪些动作；未同步时才回落常量。"""
+    from windom.services import kg
+    kg.sync_env()
+    s = C.get(P + "/safety-limits", headers=op).json()
+    assert s["graph_synced"] is True
+    for k, v in s["limits"].items():
+        assert v["source"] == "graph" and v["env_key"] == f"env:{k}"
+        assert v["constrained_actions"], f"{k} 没有约束任何动作"
+    assert len(s["limits"]["climb"]["constrained_actions"]) > len(s["limits"]["hv"]["constrained_actions"])
+    r = C.get(P + "/safety-check?needs=climb,hv&wave=1.8", headers=op).json()
+    assert r["sources"] == {"climb": "graph", "hv": "graph"}
+    assert r["violations"][0]["source"] == "graph"
+
+
+def test_kg_health_reports_orphans(op):
+    r = C.get(P + "/kg-health", headers=op).json()
+    assert r["total"] > 0 and r["orphan_count"] == len(r["orphans"])
+    keys = {o["key"] for o in r["orphans"]}
+    assert "GearboxOilTempHigh" not in keys  # 有连通性的实体不应出现
+    assert all(o["type"] and o["key"] for o in r["orphans"])
+
+
 def test_qualifications(op):
     q = C.get(P + "/qualifications?qual=climb", headers=op).json()
     assert "EH-01-P05" in {p["code"] for p in q["expired"]}

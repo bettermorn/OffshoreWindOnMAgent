@@ -136,6 +136,7 @@ function stepHtml(ev) {
     case "plan": return `<div class="st"><b>${a}</b> 规划：${esc((p.steps || []).join(" → "))}</div>`;
     case "tool_call": return `<div class="st ${p.ok ? "" : "err"}">🔧 <b>${a}</b> 调用 <code>${esc(p.tool)}</code> ${p.ok ? "✓" : "✗ " + esc(p.error || "")} <span class="mute">${p.ms}ms</span></div>`;
     case "tool_denied": return `<div class="st deny">⛔ <b>${a}</b> 调用 ${esc(p.tool)} 被拒绝（最小权限）</div>`;
+    case "route_warn": return `<div class="st"><span class="tag warn">越界</span> 🔧 <b>${a}</b> 调用了 <code>${esc(p.tool)}</code>，但本体路由只给了 ${esc((p.allowed || []).join("、"))} <span class="mute">（软白名单，未拦截）</span></div>`;
     case "reflect": return p.checks ? `<div class="st">🔎 <b>${a}</b> 反思：${p.checks.map(c => (c.ok ? "✓" : c.soft ? "△" : "✗") + esc(c.name)).join("；")}</div>` : (p.conf != null ? `<div class="st">🔎 <b>总控</b> 反思：置信度 ${fmt(p.conf, 2)}、证据 ${p.evidence} 条、预警 ${p.level} 级</div>` : "");
     case "state": return `<div class="st mute">状态 → ${TASK_STATUS[p.status] || p.status}</div>`;
     case "quota_exceeded": return `<div class="st err">⚠ 配额熔断：${esc(p.error)}</div>`;
@@ -269,7 +270,14 @@ ONTO.schema = async b => {
 ONTO.safety = async b => {
   const s = await api("/ontology/safety-limits");
   const NM = { climb: "登塔作业", offshore: "出海作业", hv: "高压作业" };
-  b.innerHTML = `<div class="grid g2"><div class="card"><h3>作业限值（本体常量）</h3><table><tr><th>作业</th><th>浪高 ≤</th><th>风速 ≤</th><th>能见度 ≥</th><th>资质</th><th>作业票</th></tr>${Object.entries(s.limits).map(([k, v]) => `<tr><td>${NM[k] || k}</td><td>${v.max_wave} m</td><td>${v.max_wind} m/s</td><td>${v.min_visibility_km} km</td><td class="small">${v.quals.join("、")}</td><td>${v.permit}</td></tr>`).join("")}</table>
+  const SRC = { graph: ["ok", "图谱"], constant: ["warn", "常量回落"] };
+  const srcTag = v => { const x = SRC[v] || ["warn", v]; return `<span class="tag ${x[0]}">${x[1]}</span>`; };
+  b.innerHTML = `<div class="grid g2"><div class="card"><h3>作业限值<span class="r">${s.graph_synced ? "全部来自图谱" : "部分未入图"}</span></h3>
+  <div class="small mute mb">限值已从 Python 常量迁进图谱（<code>Env</code> 节点 + <code>constrains</code> 边）。判定时优先读图，图里没有才回落常量——来源逐项标出，避免"图没同步"被悄悄兜住。</div>
+  <table><tr><th>作业</th><th>浪高 ≤</th><th>风速 ≤</th><th>能见度 ≥</th><th>资质</th><th>作业票</th><th>来源</th><th>约束动作</th></tr>${Object.entries(s.limits).map(([k, v]) => {
+    const acts = v.constrained_actions || [], names = acts.map(a => a.name).join("、");
+    return `<tr><td>${NM[k] || k}</td><td>${v.max_wave} m</td><td>${v.max_wind} m/s</td><td>${v.min_visibility_km} km</td><td class="small">${v.quals.join("、")}</td><td>${v.permit}</td><td>${srcTag(v.source)}</td><td class="small" title="${esc(names)}">${acts.length ? `${acts.length} 个` : '<span class="mute">—</span>'}</td></tr>`;
+  }).join("")}</table>
   <div class="mt"><b class="small">高风险关键词（L3，命中则只提示不执行）</b><div class="chips">${s.l3_keywords.map(k => `<span class="chip">${esc(k)}</span>`).join("")}</div></div></div>
   <div class="card"><h3>判定一次作业<span class="r">不仅说“不行”，还说依据哪条</span></h3>
   <div class="row mb">${Object.keys(s.limits).map(k => `<label style="display:inline-block"><input type="checkbox" class="sn" value="${k}" ${k === "climb" || k === "hv" ? "checked" : ""} style="width:auto"> ${NM[k] || k}</label>`).join("")}</div>
@@ -279,7 +287,8 @@ ONTO.safety = async b => {
     const needs = $$(".sn:checked", b).map(x => x.value).join(","); const out = $("#sres", b);
     if (!needs) { out.innerHTML = '<span class="mute">请至少选一种作业</span>'; return; }
     try { const r = await api(`/ontology/safety-check?needs=${needs}&wave=${$("#sw", b).value}&wind=${$("#sd", b).value}&visibility_km=${$("#sv", b).value}`);
-      out.innerHTML = `${okTag(r.allowed, "允许作业", "禁止作业")}${r.violations.map(v => `<div class="ref"><b>${v.rule}</b> ${esc(v.reason)}</div>`).join("")}`; } catch (e) { out.innerHTML = `<span class="crit">${esc(e.message)}</span>`; }
+      const srcLine = Object.entries(r.sources || {}).map(([k, v]) => `${NM[k] || k}：${SRC[v] ? SRC[v][1] : v}`).join(" · ");
+      out.innerHTML = `${okTag(r.allowed, "允许作业", "禁止作业")}${r.violations.map(v => `<div class="ref"><b>${esc(v.rule)}</b> ${esc(v.reason)} <span class="mute">（${SRC[v.source] ? SRC[v.source][1] : esc(v.source)}）</span></div>`).join("")}${srcLine ? `<div class="small mute mt">限值来源 · ${esc(srcLine)}</div>` : ""}`; } catch (e) { out.innerHTML = `<span class="crit">${esc(e.message)}</span>`; }
   };
   $("#sg", b).onclick = run; run();
 };
@@ -315,7 +324,7 @@ ONTO.tree = async b => {
   await run();
 };
 ONTO.gov = async b => {
-  const [mp, pv, vs] = await Promise.all([api("/ontology/mappings?ext_system=SCADA&unmapped=SCADA.GEARBOX_OIL_TEMP,SCADA.UNKNOWN_POINT"), api("/ontology/provenance?limit=8"), api("/ontology/versions")]);
+  const [mp, pv, vs, kh] = await Promise.all([api("/ontology/mappings?ext_system=SCADA&unmapped=SCADA.GEARBOX_OIL_TEMP,SCADA.UNKNOWN_POINT"), api("/ontology/provenance?limit=8"), api("/ontology/versions"), api("/ontology/kg-health")]);
   const KIND = { exactMatch: "精确等价", closeMatch: "近似（不等价）", broadMatch: "上位", narrowMatch: "下位" };
   const l3 = isL3(), ST = { draft: "草稿", in_review: "评审中", effective: "生效", deprecated: "废弃" };
   b.innerHTML = `<div class="grid g2"><div class="card"><h3>对齐映射<span class="r">外部点位/设备编码 → 本体概念（SKOS）</span></h3>
@@ -323,10 +332,15 @@ ONTO.gov = async b => {
   <div style="max-height:300px;overflow:auto"><table><tr><th>系统</th><th>外部编码</th><th>本体概念</th><th>匹配</th></tr>${mp.items.slice(0, 80).map(m => `<tr><td>${m.ext_system}</td><td class="small">${esc(m.ext_code)}</td><td class="small">${m.onto_type}:${esc(m.onto_key)}</td><td><span class="tag ${m.match_kind === "exactMatch" ? "ok" : "warn"}" title="${esc(m.note || "")}">${KIND[m.match_kind] || m.match_kind}</span></td></tr>`).join("") || '<tr><td colspan="4" class="mute">暂无映射</td></tr>'}</table></div>
   <div class="mt"><button class="btn" id="ms" ${l3 ? "" : 'disabled title="需 approve:L3 权限"'}>写入默认映射</button> <span id="mm" class="small"></span></div></div>
   <div class="card"><h3>本体版本<span class="r">草稿 → 评审 → 生效 → 废弃</span></h3>
-  <div class="small mb">当前生效：${vs.current ? `<b>${esc(vs.current.version)}</b>` : '<span class="mute">无</span>'} · 内容快照 <code>${vs.drift.content_hash}</code> ${vs.current ? okTag(!vs.drift.drift, "与生效版本一致", "存在未评审的变更") : '<span class="tag">尚未发布版本</span>'}</div>
+  <div class="small mb">当前生效：${vs.current ? `<b>${esc(vs.current.version)}</b>` : '<span class="mute">无</span>'} · 内容快照 <code>${vs.drift.content_hash}</code> ${vs.current ? okTag(!vs.drift.drift, "与生效版本一致", "存在未评审的变更") : '<span class="tag">尚未发布版本</span>'}${vs.drift.drift && (vs.drift.changed_files || []).length ? ` <span class="tag crit">变了：${esc(vs.drift.changed_files.join("、"))}</span>` : ""}</div>
+  <div class="small mute mb">结构指纹覆盖 <code>ontology.py</code> 的类型/关系声明与 <code>ontology.ttl</code>、<code>shapes.ttl</code> 两份真相源——只改 TTL 也会被检出。</div>
   <table><tr><th>版本</th><th>状态</th><th>提案人</th><th>评审人</th><th>操作</th></tr>${vs.items.map(v => `<tr><td>${esc(v.version)}</td><td><span class="tag ${v.status === "effective" ? "ok" : v.status === "deprecated" ? "" : "warn"}">${ST[v.status] || v.status}</span></td><td>${esc(v.author)}</td><td>${esc(v.reviewer || "—")}</td><td>${l3 ? (v.status === "draft" ? `<a data-a="submit" data-v="${esc(v.version)}">提交评审</a>` : v.status === "in_review" ? (v.author === S.user.username ? '<span class="mute small">提案人不能评审</span>' : `<a data-a="approve" data-v="${esc(v.version)}">通过</a> · <a data-a="reject" data-v="${esc(v.version)}">驳回</a>`) : v.status === "effective" ? `<a data-a="deprecate" data-v="${esc(v.version)}">废弃</a>` : "") : ""}</td></tr>`).join("") || '<tr><td colspan="5" class="mute">暂无版本记录</td></tr>'}</table>
   ${l3 ? '<div class="toolbar mt"><input id="vn" placeholder="新版本号，如 V1.1" style="width:140px"><input id="vc" placeholder="变更说明" style="width:240px"><button class="btn" id="vp">提案</button><span id="vm" class="small"></span></div>' : '<div class="small mute mt">提案与评审需 approve:L3 权限</div>'}</div></div>
-  <div class="card mt"><h3>血缘（PROV-O，JSON-LD）<span class="r">来源、抽取模型、审核人 → prov 词汇</span></h3><div class="grid g2"><div>${pv["@graph"].map(n => `<div class="ref"><b>${esc(n["wind:statement"] || "")}</b><div class="mute">生成于 ${tm(n["prov:generatedAtTime"])} · 可信度 ${fmt(n["wind:confidence"], 2)}${n["prov:wasDerivedFrom"] ? " · 来源 " + esc(n["prov:wasDerivedFrom"]["@id"].replace("wind:source/", "")) : ""}${n["prov:wasAttributedTo"] ? " · 审核 " + esc(n["prov:wasAttributedTo"]["@id"].replace("wind:agent/", "")) : ""}</div></div>`).join("")}</div><pre class="json" style="max-height:300px">${esc(JSON.stringify(pv, null, 1))}</pre></div></div>`;
+  <div class="card mt"><h3>血缘（PROV-O，JSON-LD）<span class="r">来源、抽取模型、审核人 → prov 词汇</span></h3><div class="grid g2"><div>${pv["@graph"].map(n => `<div class="ref"><b>${esc(n["wind:statement"] || "")}</b><div class="mute">生成于 ${tm(n["prov:generatedAtTime"])} · 可信度 ${fmt(n["wind:confidence"], 2)}${n["prov:wasDerivedFrom"] ? " · 来源 " + esc(n["prov:wasDerivedFrom"]["@id"].replace("wind:source/", "")) : ""}${n["prov:wasAttributedTo"] ? " · 审核 " + esc(n["prov:wasAttributedTo"]["@id"].replace("wind:agent/", "")) : ""}</div></div>`).join("")}</div><pre class="json" style="max-height:300px">${esc(JSON.stringify(pv, null, 1))}</pre></div></div>
+  <div class="card mt"><h3>图谱健康 · 死节点<span class="r">${kh.orphan_count} / ${kh.total} 个实体既无有效出边也无有效入边</span></h3>
+  ${kh.orphan_count ? `<div class="small mute mb">孤立实体不报错、不参与检索，只会在图里安静堆积——通常是「入库了但没接上关系」，或引用被弃用后悬空。${kh.orphan_count > 50 ? "（仅列前 50 条）" : ""}</div>
+  <table><tr><th>类型</th><th>键</th><th>名称</th></tr>${kh.orphans.slice(0, 50).map(o => `<tr><td class="small">${esc(o.type)}</td><td class="small">${esc(o.key)}</td><td class="small">${esc(o.name || "")}</td></tr>`).join("")}</table>` : '<div class="small ok">没有孤立实体</div>'}
+  <div class="small mute mt">命令行同口径：<code>python3 manage.py orphans</code></div></div>`;
   const msg = (id, ok, t) => { const e = $(id, b); if (e) e.innerHTML = `<span class="${ok ? "ok" : "crit"}">${esc(t)}</span>`; };
   const ms = $("#ms", b); if (ms && l3) ms.onclick = async () => { try { const r = await post("/ontology/mappings/seed"); msg("#mm", 1, `已写入 ${r.mappings} 条`); setTimeout(() => go("onto", "gov"), 600); } catch (e) { msg("#mm", 0, e.message); } };
   const vp = $("#vp", b); if (vp) vp.onclick = async () => { try { await post("/ontology/versions", { version: $("#vn", b).value.trim(), changes: $("#vc", b).value.trim() ? [$("#vc", b).value.trim()] : [] }); go("onto", "gov"); } catch (e) { msg("#vm", 0, e.message); } };

@@ -82,7 +82,21 @@ async def rate_limit(request: Request, call_next):
             dq.append(now)
     resp = await call_next(request)
     resp.headers["X-Content-Type-Options"] = "nosniff"
-    resp.headers["X-Frame-Options"] = "SAMEORIGIN"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    # 前端页面加 CSP：即便某处漏了转义，内联事件处理器与外部脚本也被拦下。
+    # 只作用于页面与静态资源；/docs（Swagger）用的是内联脚本，不套这条策略。
+    path = request.url.path
+    if path == "/" or path.startswith("/static/"):
+        resp.headers["Content-Security-Policy"] = (
+            "default-src 'self'; "
+            "script-src 'self' https://unpkg.com https://cdn.jsdelivr.net; "
+            "style-src 'self' 'unsafe-inline' https://unpkg.com; "
+            "img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org; "
+            "font-src 'self' data:; "
+            "connect-src 'self'; "
+            "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+        )
     return resp
 
 

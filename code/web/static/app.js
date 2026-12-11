@@ -181,10 +181,10 @@ VIEWS.cockpit = async el => {
       <div class="card kpi"><span class="l">未结告警</span><span class="v ${d.alarms.length ? "crit" : "ok"}">${d.alarms.length}</span><span class="s mute">≥二级自动触发紧急工单</span></div>
       <div class="card kpi"><span class="l">紧急工单响应(30天)</span><span class="v ${d.kpi.avg_response_minutes_emergency > 30 ? "crit" : "ok"}">${fmt(d.kpi.avg_response_minutes_emergency, 1)} <small>min</small></span><span class="s mute">目标 ≤ 30 分钟 · 达标率 ${pct(d.kpi.response_sla_rate)}</span></div></div>
     <div class="grid g-main"><div class="card"><h3>风机状态热力图 <span class="r">点击风机查看详情并一键智能诊断</span></h3>
-      <div class="turbine-grid" style="grid-template-columns:repeat(${d.turbines.length > 50 ? 20 : 10},1fr)">${d.turbines.map(t => `<div class="tb ${t.level ? "l" + t.level : ""}" data-c="${t.code}" title="${t.code} ${fmt((t.power || 0) / 1000, 2)}MW ${fmt(t.wind, 1)}m/s">${t.code.replace(/^WT2?-0*/, "")}</div>`).join("")}</div>
+      <div class="turbine-grid" style="grid-template-columns:repeat(${d.turbines.length > 50 ? 20 : 10},1fr)">${d.turbines.map(t => `<div class="tb ${t.level ? "l" + t.level : ""}" data-c="${esc(t.code)}" title="${esc(t.code)} ${fmt((t.power || 0) / 1000, 2)}MW ${fmt(t.wind, 1)}m/s">${esc(t.code.replace(/^WT2?-0*/, ""))}</div>`).join("")}</div>
       <div class="legend"><span><i class="dot" style="background:#1f7a5a"></i>正常</span><span><i class="dot" style="background:var(--l1)"></i>一级</span><span><i class="dot" style="background:var(--l2)"></i>二级</span><span><i class="dot" style="background:var(--l3)"></i>三级</span></div></div>
       <div class="card"><h3>实时告警 <span class="r">多级预警</span></h3><div style="max-height:360px;overflow:auto"><table><tr><th>设备</th><th>告警</th><th>级别</th><th></th></tr>
-      ${d.alarms.map(a => `<tr><td>${a.asset_code}</td><td>${esc(a.title.replace(a.asset_code, ""))}<div class="small mute">${fmt(a.value)} / 阈值 ${a.threshold} · ${ago(a.raised_at)}</div></td><td>${lvTag(a.level)}</td><td>${a.wo_id ? `<a class="wo" data-id="${a.wo_id}">工单</a>` : `<button class="btn small diag" data-a="${a.id}" data-c="${a.asset_code}">智能诊断</button>`}</td></tr>`).join("") || `<tr><td colspan=4 class="mute">当前无告警</td></tr>`}</table></div></div></div>`;
+      ${d.alarms.map(a => `<tr><td>${esc(a.asset_code)}</td><td>${esc(a.title.replace(a.asset_code, ""))}<div class="small mute">${fmt(a.value)} / 阈值 ${a.threshold} · ${ago(a.raised_at)}</div></td><td>${lvTag(a.level)}</td><td>${a.wo_id ? `<a class="wo" data-id="${a.wo_id}">工单</a>` : `<button class="btn small diag" data-a="${a.id}" data-c="${esc(a.asset_code)}">智能诊断</button>`}</td></tr>`).join("") || `<tr><td colspan=4 class="mute">当前无告警</td></tr>`}</table></div></div></div>`;
     $$(".tb", el).forEach(t => t.onclick = () => assetModal(t.dataset.c));
     $$(".diag", el).forEach(b => b.onclick = () => { go("chat"); setTimeout(() => ask(`分析 ${b.dataset.c} 的告警并给出处置建议`, { alarm_id: +b.dataset.a, asset: b.dataset.c }), 50); });
     $$(".wo", el).forEach(a => a.onclick = () => woDetail(+a.dataset.id));
@@ -197,7 +197,7 @@ async function assetModal(code) {
     <div class="mt"><b>近期告警/工单</b><table>${d.alarms.map(a => `<tr><td>${tm(a.raised_at)}</td><td>${esc(a.title)}</td><td>${lvTag(a.level)}</td><td>${a.status}</td></tr>`).join("")}${d.workorders.map(w => `<tr><td>${tm(w.created_at)}</td><td>${esc(w.wo_no)} ${esc(w.title)}</td><td colspan=2>${WO_STATUS[w.status]}</td></tr>`).join("")}</table></div>`);
   $("#dg", m.el).onclick = () => { m.close(); go("chat"); setTimeout(() => ask(`分析 ${code} 当前状态并给出处置建议`, { asset: code }), 50); };
   const pick = ["gearbox_oil_temp", "gearbox_vibration", "cooling_airflow", "generator_winding_temp", "converter_igbt_temp", "hydraulic_pressure", "active_power", "main_bearing_temp", "transformer_oil_temp", "cable_conductor_temp"].filter(s => d.series[s]).slice(0, 6);
-  $("#ch", m.el).innerHTML = pick.map(s => `<div><div class="small mute">${d.sensor_names[s].name} (${d.sensor_names[s].unit})</div><div class="chart" id="c_${s}" style="height:150px"></div></div>`).join("");
+  $("#ch", m.el).innerHTML = pick.map(s => `<div><div class="small mute">${esc(d.sensor_names[s].name)} (${esc(d.sensor_names[s].unit)})</div><div class="chart" id="c_${s}" style="height:150px"></div></div>`).join("");
   pick.forEach(s => chart($("#c_" + s, m.el), { grid: { left: 36, right: 8, top: 8, bottom: 20 }, xAxis: { type: "time" }, yAxis: { type: "value", scale: true, splitLine: { lineStyle: { color: "#1d3a58" } } }, series: [{ type: "line", showSymbol: false, data: d.series[s].map(p => [p.ts, p.value]), lineStyle: { width: 1.5 }, areaStyle: { opacity: .12 } }], tooltip: { trigger: "axis" } }));
 }
 
@@ -210,13 +210,13 @@ VIEWS.gis = async el => {
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "© OpenStreetMap" }).addTo(map);
   const col = l => l === 3 ? "#ff4d4d" : l === 2 ? "#ff9a3d" : l === 1 ? "#f5d142" : "#1f9d6e";
   d.assets.forEach(a => {
-    if (a.type === "turbine") L.circleMarker([a.lat, a.lon], { radius: a.level ? 8 : 5, color: "#0008", weight: 1, fillColor: col(a.level), fillOpacity: .95 }).addTo(map).bindTooltip(`${a.code}${a.level ? " " + LVL[a.level] : ""}`).on("click", () => assetModal(a.code));
-    else if (a.type === "substation") L.marker([a.lat, a.lon], { icon: L.divIcon({ html: "◆", className: "", iconSize: [20, 20] }) }).addTo(map).bindTooltip(a.name);
-    else if (a.type === "mast") L.marker([a.lat, a.lon], { icon: L.divIcon({ html: "▲", className: "", iconSize: [20, 20] }) }).addTo(map).bindTooltip(a.name);
-    else if (a.type === "cable") { const oss = d.assets.find(x => x.type === "substation"); L.polyline([[oss.lat, oss.lon], [oss.lat - .06, oss.lon - .12]], { color: a.level ? "#ff9a3d" : "#6cb4ff", weight: 3, dashArray: "6 6" }).addTo(map).bindTooltip(a.name); }
+    if (a.type === "turbine") L.circleMarker([a.lat, a.lon], { radius: a.level ? 8 : 5, color: "#0008", weight: 1, fillColor: col(a.level), fillOpacity: .95 }).addTo(map).bindTooltip(`${esc(a.code)}${a.level ? " " + esc(LVL[a.level]) : ""}`).on("click", () => assetModal(a.code));
+    else if (a.type === "substation") L.marker([a.lat, a.lon], { icon: L.divIcon({ html: "◆", className: "", iconSize: [20, 20] }) }).addTo(map).bindTooltip(esc(a.name));
+    else if (a.type === "mast") L.marker([a.lat, a.lon], { icon: L.divIcon({ html: "▲", className: "", iconSize: [20, 20] }) }).addTo(map).bindTooltip(esc(a.name));
+    else if (a.type === "cable") { const oss = d.assets.find(x => x.type === "substation"); L.polyline([[oss.lat, oss.lon], [oss.lat - .06, oss.lon - .12]], { color: a.level ? "#ff9a3d" : "#6cb4ff", weight: 3, dashArray: "6 6" }).addTo(map).bindTooltip(esc(a.name)); }
   });
-  d.workorders.forEach(w => L.marker([w.lat, w.lon], { icon: L.divIcon({ html: "✚", className: "", iconSize: [20, 20] }) }).addTo(map).bindTooltip(`工单 ${w.wo_no}`));
-  d.ais.forEach(v => L.marker([v.lat, v.lon], { icon: L.divIcon({ html: "⚓", className: "", iconSize: [20, 20] }) }).addTo(map).bindTooltip(`AIS ${v.name} ${v.ship_type} ${fmt(v.sog, 0)}节`));
+  d.workorders.forEach(w => L.marker([w.lat, w.lon], { icon: L.divIcon({ html: "✚", className: "", iconSize: [20, 20] }) }).addTo(map).bindTooltip(`工单 ${esc(w.wo_no)}`));
+  d.ais.forEach(v => L.marker([v.lat, v.lon], { icon: L.divIcon({ html: "⚓", className: "", iconSize: [20, 20] }) }).addTo(map).bindTooltip(`AIS ${esc(v.name)} ${esc(v.ship_type)} ${fmt(v.sog, 0)}节`));
 };
 
 /* ---------------- 视图: 知识图谱 ---------------- */
@@ -233,14 +233,14 @@ VIEWS.kg = async el => {
         categories: [...new Set(g.nodes.map(n => n.type))].map(t => ({ name: t, itemStyle: { color: COLORS[t] || "#999" } })),
         data: g.nodes.map(n => ({ id: String(n.id), name: n.name || n.key, symbolSize: n.id === g.root ? 30 : 14, category: [...new Set(g.nodes.map(x => x.type))].indexOf(n.type), node: n })),
         links: g.edges.map(e => ({ source: String(e.source), target: String(e.target), rel: e.rel, edge: e, lineStyle: { color: e.status === "deprecated" || e.valid_to ? "#ff7a7a" : "#3a6a99", type: e.valid_to ? "dashed" : "solid", width: 1.2 } })) }] });
-      c.on("click", p => { const d = $("#kdetail"); if (p.dataType === "node") { const n = p.data.node; d.innerHTML = `<div class="kv"><div>类型</div><div>${n.type}</div><div>编码</div><div>${esc(n.key)}</div><div>名称</div><div>${esc(n.name)}</div></div><pre class="json">${esc(JSON.stringify(n.props, null, 1))}</pre>`; } else { const e = p.data.edge; d.innerHTML = `<div class="kv"><div>关系</div><div>${e.rel}</div><div>可信度</div><div>${fmt(e.confidence, 2)}</div><div>来源</div><div>${esc(e.source_type || "—")} ${esc(e.source_id || "")} ${esc(e.source_locator || "")}</div><div>版本</div><div>${esc(e.version || "—")}</div><div>生效</div><div>${tm(e.valid_from)}</div><div>失效</div><div>${e.valid_to ? tm(e.valid_to) : "—（有效）"}</div><div>状态</div><div>${e.status}</div></div><pre class="json">${esc(JSON.stringify(e.props, null, 1))}</pre>`; } });
+      c.on("click", p => { const d = $("#kdetail"); if (p.dataType === "node") { const n = p.data.node; d.innerHTML = `<div class="kv"><div>类型</div><div>${esc(n.type)}</div><div>编码</div><div>${esc(n.key)}</div><div>名称</div><div>${esc(n.name)}</div></div><pre class="json">${esc(JSON.stringify(n.props, null, 1))}</pre>`; } else { const e = p.data.edge; d.innerHTML = `<div class="kv"><div>关系</div><div>${esc(e.rel)}</div><div>可信度</div><div>${fmt(e.confidence, 2)}</div><div>来源</div><div>${esc(e.source_type || "—")} ${esc(e.source_id || "")} ${esc(e.source_locator || "")}</div><div>版本</div><div>${esc(e.version || "—")}</div><div>生效</div><div>${tm(e.valid_from)}</div><div>失效</div><div>${e.valid_to ? tm(e.valid_to) : "—（有效）"}</div><div>状态</div><div>${esc(e.status)}</div></div><pre class="json">${esc(JSON.stringify(e.props, null, 1))}</pre>`; } });
     } catch (e) { $("#kst").innerHTML = `<span class="crit">${esc(e.message)}</span>`; }
   };
   $("#kgo").onclick = run; run();
 };
 
 /* ---------------- 视图: 本体能力 ---------------- */
-const ONTO_TABS = [["cq", "能力问句"], ["schema", "类型约束"], ["patterns", "设计模式"], ["safety", "作业限值"], ["qual", "资质有效期"], ["tree", "部件树与时间线"], ["gov", "对齐·血缘·版本"], ["tools", "工具类型与路由"], ["store", "存储与查询"], ["rdf", "RDF / SHACL（示范）"]];
+const ONTO_TABS = [["cq", "能力问句"], ["schema", "类型约束"], ["patterns", "设计模式"], ["reasoning", "推理与质量"], ["safety", "作业限值"], ["qual", "资质有效期"], ["tree", "部件树与时间线"], ["gov", "对齐·血缘·版本"], ["tools", "工具类型与路由"], ["store", "存储与查询"], ["rdf", "RDF / SHACL（示范）"]];
 const okTag = (ok, y = "通过", n = "不通过") => `<span class="tag ${ok ? "ok" : "crit"}">${ok ? y : n}</span>`;
 const isL3 = () => S.user.perms.some(p => ["*", "approve:L3"].includes(p));
 VIEWS.onto = async (el, tab) => {
@@ -264,8 +264,8 @@ ONTO.cq = async b => {
 };
 ONTO.schema = async b => {
   const s = await api("/ontology/schema");
-  b.innerHTML = `<div class="grid g-main"><div class="card"><h3>关系声明：起点类型 → 终点类型<span class="r">${s.relations.length} 种关系</span></h3><table><tr><th>关系</th><th>含义</th><th>起点类型</th><th>终点类型</th></tr>${s.relations.map(r => `<tr><td>${r.rel}${s.transitive.includes(r.rel) ? ' <span class="tag pri" title="可传递：沿此关系可递归取全部后代">可传递</span>' : ""}</td><td>${esc(r.name)}</td><td class="small">${r.src.join("、")}</td><td class="small">${r.dst.join("、")}</td></tr>`).join("")}</table></div>
-  <div class="card"><h3>校验一条关系</h3><label>起点类型<select id="cs">${s.entity_types.map(t => `<option ${t === "Cause" ? "selected" : ""}>${t}</option>`).join("")}</select></label><label>关系<select id="cr">${s.relations.map(r => `<option ${r.rel === "possible_cause" ? "selected" : ""}>${r.rel}</option>`).join("")}</select></label><label>终点类型<select id="cd">${s.entity_types.map(t => `<option ${t === "Cause" ? "selected" : ""}>${t}</option>`).join("")}</select></label><button class="btn" id="cc">校验</button><div id="cres" class="mt small"></div>
+  b.innerHTML = `<div class="grid g-main"><div class="card"><h3>关系声明：起点类型 → 终点类型<span class="r">${s.relations.length} 种关系</span></h3><table><tr><th>关系</th><th>含义</th><th>起点类型</th><th>终点类型</th></tr>${s.relations.map(r => `<tr><td>${esc(r.rel)}${s.transitive.includes(r.rel) ? ' <span class="tag pri" title="可传递：沿此关系可递归取全部后代">可传递</span>' : ""}</td><td>${esc(r.name)}</td><td class="small">${esc(r.src.join("、"))}</td><td class="small">${esc(r.dst.join("、"))}</td></tr>`).join("")}</table></div>
+  <div class="card"><h3>校验一条关系</h3><label>起点类型<select id="cs">${s.entity_types.map(t => `<option ${t === "Cause" ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label><label>关系<select id="cr">${s.relations.map(r => `<option ${r.rel === "possible_cause" ? "selected" : ""}>${r.rel}</option>`).join("")}</select></label><label>终点类型<select id="cd">${s.entity_types.map(t => `<option ${t === "Cause" ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label><button class="btn" id="cc">校验</button><div id="cres" class="mt small"></div>
   <div class="mt small mute">写入图谱时按此声明校验，违规直接拒绝。本进程内已校验 ${s.violations.checked} 条，拦截 ${s.violations.count} 条，刚性约束冲突率 ${pct(s.conflict_rate)}。</div></div></div>`;
   $("#cc", b).onclick = async () => { const r = await post("/ontology/check-relation", { src_type: $("#cs", b).value, rel: $("#cr", b).value, dst_type: $("#cd", b).value }); $("#cres", b).innerHTML = r.ok ? '<span class="tag ok">合法</span>' : `<span class="tag crit">违规</span> ${esc(r.reason)}`; };
   $("#cc", b).click();
@@ -279,7 +279,7 @@ ONTO.safety = async b => {
   <div class="small mute mb">限值已从 Python 常量迁进图谱（<code>Env</code> 节点 + <code>constrains</code> 边）。判定时优先读图，图里没有才回落常量——来源逐项标出，避免"图没同步"被悄悄兜住。</div>
   <table><tr><th>作业</th><th>浪高 ≤</th><th>风速 ≤</th><th>能见度 ≥</th><th>资质</th><th>作业票</th><th>来源</th><th>约束动作</th></tr>${Object.entries(s.limits).map(([k, v]) => {
     const acts = v.constrained_actions || [], names = acts.map(a => a.name).join("、");
-    return `<tr><td>${NM[k] || k}</td><td>${v.max_wave} m</td><td>${v.max_wind} m/s</td><td>${v.min_visibility_km} km</td><td class="small">${v.quals.join("、")}</td><td>${v.permit}</td><td>${srcTag(v.source)}</td><td class="small" title="${esc(names)}">${acts.length ? `${acts.length} 个` : '<span class="mute">—</span>'}</td></tr>`;
+    return `<tr><td>${NM[k] || k}</td><td>${esc(v.max_wave)} m</td><td>${esc(v.max_wind)} m/s</td><td>${esc(v.min_visibility_km)} km</td><td class="small">${esc(v.quals.join("、"))}</td><td>${esc(v.permit)}</td><td>${srcTag(v.source)}</td><td class="small" title="${esc(names)}">${acts.length ? `${acts.length} 个` : '<span class="mute">—</span>'}</td></tr>`;
   }).join("")}</table>
   <div class="mt"><b class="small">高风险关键词（L3，命中则只提示不执行）</b><div class="chips">${s.l3_keywords.map(k => `<span class="chip">${esc(k)}</span>`).join("")}</div></div></div>
   <div class="card"><h3>判定一次作业<span class="r">不仅说“不行”，还说依据哪条</span></h3>
@@ -303,9 +303,9 @@ ONTO.qual = async b => {
   <div class="toolbar"><select id="qa">${meta.actions.map(a => `<option ${a === "RefillTrOil" ? "selected" : ""}>${a}</option>`).join("")}</select><input id="qd2" type="date" title="按此日期判断，留空为今天"></div><div id="qr2"></div></div></div>`;
   const exp = (v, d) => v ? `<span class="${new Date(v) < (d ? new Date(d) : new Date()) ? "crit" : ""}">${tm(v).slice(0, 10)}</span>` : "—";
   const d1 = async () => { const d = $("#qd", b).value; const r = await api(`/ontology/qualifications?qual=${$("#qq", b).value}${d ? "&on_date=" + d : ""}`);
-    $("#qr1", b).innerHTML = `<div class="small mb">有效 <b class="ok">${r.valid.length}</b> 人 · 已过期 <b class="crit">${r.expired.length}</b> 人</div><table><tr><th>编号</th><th>姓名</th><th>角色</th><th>证书到期</th><th>状态</th></tr>${[...r.valid.map(p => [p, 1]), ...r.expired.map(p => [p, 0])].map(([p, v]) => `<tr><td>${p.code}</td><td>${esc(p.name)}</td><td>${esc(p.role || "")}</td><td>${exp(p.expires, d)}</td><td>${okTag(v, "有效", "已过期")}</td></tr>`).join("")}</table>`; };
+    $("#qr1", b).innerHTML = `<div class="small mb">有效 <b class="ok">${r.valid.length}</b> 人 · 已过期 <b class="crit">${r.expired.length}</b> 人</div><table><tr><th>编号</th><th>姓名</th><th>角色</th><th>证书到期</th><th>状态</th></tr>${[...r.valid.map(p => [p, 1]), ...r.expired.map(p => [p, 0])].map(([p, v]) => `<tr><td>${esc(p.code)}</td><td>${esc(p.name)}</td><td>${esc(p.role || "")}</td><td>${exp(p.expires, d)}</td><td>${okTag(v, "有效", "已过期")}</td></tr>`).join("")}</table>`; };
   const d2 = async () => { const d = $("#qd2", b).value; const r = await api(`/ontology/qualifications?action=${$("#qa", b).value}${d ? "&on_date=" + d : ""}`);
-    $("#qr2", b).innerHTML = `<div class="small mb">要求资质：${r.required.map(x => `<span class="tag pri">${x}</span>`).join(" ") || '<span class="mute">无</span>'} · 符合 <b>${r.people.length}</b> 人</div><table><tr><th>编号</th><th>姓名</th><th>角色</th><th>最早到期</th></tr>${r.people.map(p => `<tr><td>${p.code}</td><td>${esc(p.name)}</td><td>${esc(p.role || "")}</td><td>${exp(p.expires, d)}</td></tr>`).join("") || '<tr><td colspan="4" class="mute">无符合条件的人员</td></tr>'}</table>`; };
+    $("#qr2", b).innerHTML = `<div class="small mb">要求资质：${r.required.map(x => `<span class="tag pri">${esc(x)}</span>`).join(" ") || '<span class="mute">无</span>'} · 符合 <b>${r.people.length}</b> 人</div><table><tr><th>编号</th><th>姓名</th><th>角色</th><th>最早到期</th></tr>${r.people.map(p => `<tr><td>${esc(p.code)}</td><td>${esc(p.name)}</td><td>${esc(p.role || "")}</td><td>${exp(p.expires, d)}</td></tr>`).join("") || '<tr><td colspan="4" class="mute">无符合条件的人员</td></tr>'}</table>`; };
   ["#qq", "#qd"].forEach(s => $(s, b).onchange = d1); ["#qa", "#qd2"].forEach(s => $(s, b).onchange = d2); await Promise.all([d1(), d2()]);
 };
 ONTO.tree = async b => {
@@ -315,7 +315,7 @@ ONTO.tree = async b => {
     const root = encodeURIComponent($("#tr", b).value.trim()), ty = $("#tt", b).value, lv = $("#tl", b).value; $("#tm", b).textContent = "";
     try { const d = await api(`/ontology/descendants?root=${root}${ty ? "&types=" + ty : ""}${lv ? "&min_alarm_level=" + lv : ""}&limit=200`);
       $("#tc", b).textContent = `共 ${d.total} 项${d.total > d.items.length ? "，显示前 " + d.items.length : ""}`;
-      $("#tb", b).innerHTML = `<table><tr><th>层级</th><th>类型</th><th>编码</th><th>名称</th>${lv ? "<th>告警</th>" : ""}</tr>${d.items.map(x => `<tr><td>${x.depth}</td><td>${x.type}</td><td>${esc(x.key)}</td><td class="small">${esc(x.name)}</td>${lv ? `<td>${lvTag(x.alarm_level)}</td>` : ""}</tr>`).join("") || '<tr><td colspan="5" class="mute">无结果</td></tr>'}</table>`;
+      $("#tb", b).innerHTML = `<table><tr><th>层级</th><th>类型</th><th>编码</th><th>名称</th>${lv ? "<th>告警</th>" : ""}</tr>${d.items.map(x => `<tr><td>${x.depth}</td><td>${esc(x.type)}</td><td>${esc(x.key)}</td><td class="small">${esc(x.name)}</td>${lv ? `<td>${lvTag(x.alarm_level)}</td>` : ""}</tr>`).join("") || '<tr><td colspan="5" class="mute">无结果</td></tr>'}</table>`;
     } catch (e) { $("#tc", b).textContent = ""; $("#tb", b).innerHTML = `<span class="crit">${esc(e.message)}</span>`; }
     try { const t = await api(`/ontology/timeline?asset=${root}&days=365&limit=60`); $("#te", b).textContent = `${t.items.length} 条`;
       $("#tv", b).innerHTML = `<div class="timeline">${t.items.map(e => `<div class="it"><span class="tag ${e.props?.kind === "alarm" ? "warn" : "pri"}">${e.props?.kind === "alarm" ? "告警" : "工单"}</span> <b>${esc(e.name)}</b> <span class="mute small">${tm(e.occurred_at)}${e.props?.status ? " · " + esc(e.props.status) : ""}</span></div>`).join("") || '<div class="mute">暂无事件，可先点“同步事件与人员入图”</div>'}</div>`;
@@ -332,7 +332,7 @@ ONTO.gov = async b => {
   const l3 = isL3(), ST = { draft: "草稿", in_review: "评审中", effective: "生效", deprecated: "废弃" };
   b.innerHTML = `<div class="grid g2"><div class="card"><h3>对齐映射<span class="r">外部点位/设备编码 → 本体概念（SKOS）</span></h3>
   <div class="small mb">共 ${mp.total} 条。示例：<code>SCADA.GEARBOX_OIL_TEMP</code> ${mp.unmapped.includes("SCADA.GEARBOX_OIL_TEMP") ? '<span class="tag crit">未映射</span>' : '<span class="tag ok">已映射</span>'}；<code>SCADA.UNKNOWN_POINT</code> ${mp.unmapped.includes("SCADA.UNKNOWN_POINT") ? '<span class="tag crit">未映射</span>' : '<span class="tag ok">已映射</span>'}</div>
-  <div style="max-height:300px;overflow:auto"><table><tr><th>系统</th><th>外部编码</th><th>本体概念</th><th>匹配</th></tr>${mp.items.slice(0, 80).map(m => `<tr><td>${m.ext_system}</td><td class="small">${esc(m.ext_code)}</td><td class="small">${m.onto_type}:${esc(m.onto_key)}</td><td><span class="tag ${m.match_kind === "exactMatch" ? "ok" : "warn"}" title="${esc(m.note || "")}">${KIND[m.match_kind] || m.match_kind}</span></td></tr>`).join("") || '<tr><td colspan="4" class="mute">暂无映射</td></tr>'}</table></div>
+  <div style="max-height:300px;overflow:auto"><table><tr><th>系统</th><th>外部编码</th><th>本体概念</th><th>匹配</th></tr>${mp.items.slice(0, 80).map(m => `<tr><td>${esc(m.ext_system)}</td><td class="small">${esc(m.ext_code)}</td><td class="small">${esc(m.onto_type)}:${esc(m.onto_key)}</td><td><span class="tag ${m.match_kind === "exactMatch" ? "ok" : "warn"}" title="${esc(m.note || "")}">${esc(KIND[m.match_kind] || m.match_kind)}</span></td></tr>`).join("") || '<tr><td colspan="4" class="mute">暂无映射</td></tr>'}</table></div>
   <div class="mt"><button class="btn" id="ms" ${l3 ? "" : 'disabled title="需 approve:L3 权限"'}>写入默认映射</button> <span id="mm" class="small"></span></div></div>
   <div class="card"><h3>本体版本<span class="r">草稿 → 评审 → 生效 → 废弃</span></h3>
   <div class="small mb">当前生效：${vs.current ? `<b>${esc(vs.current.version)}</b>` : '<span class="mute">无</span>'} · 内容快照 <code>${vs.drift.content_hash}</code> ${vs.current ? okTag(!vs.drift.drift, "与生效版本一致", "存在未评审的变更") : '<span class="tag">尚未发布版本</span>'}${vs.drift.drift && (vs.drift.changed_files || []).length ? ` <span class="tag crit">变了：${esc(vs.drift.changed_files.join("、"))}</span>` : ""}</div>
@@ -355,21 +355,107 @@ ONTO.gov = async b => {
 ONTO.tools = async b => {
   const t = await api("/ontology/tools");
   b.innerHTML = `<div class="grid g2"><div class="card"><h3>工具参数的本体类型<span class="r">${t.typed} / ${t.tools.length} 个工具带类型标注</span></h3><div class="small mb mute">带标注的参数在 JSON Schema 里写明本体概念和取值范围，大模型填参更准；填错的值在校验层直接拒绝。</div>
-  <table><tr><th>工具</th><th>说明</th><th>类型化参数</th></tr>${t.tools.map(x => `<tr><td>${x.name}</td><td class="small">${esc(x.desc)}</td><td>${x.typed_params.map(p => `<span class="tag pri" title="${esc(p.allowed.join("、"))}">${p.param}: ${p.ontology_type}（${p.allowed.length} 个取值）</span>`).join(" ") || '<span class="mute small">—</span>'}</td></tr>`).join("")}</table></div>
+  <table><tr><th>工具</th><th>说明</th><th>类型化参数</th></tr>${t.tools.map(x => `<tr><td>${esc(x.name)}</td><td class="small">${esc(x.desc)}</td><td>${x.typed_params.map(p => `<span class="tag pri" title="${esc(p.allowed.join("、"))}">${esc(p.param)}: ${esc(p.ontology_type)}（${p.allowed.length} 个取值）</span>`).join(" ") || '<span class="mute small">—</span>'}</td></tr>`).join("")}</table></div>
   <div class="card"><h3>本体路由：问题涉及哪些概念<span class="r">先识别概念，再决定走哪张子图、调哪个工具</span></h3>
   <textarea id="rt" placeholder="输入一个运维问题">WT-023 齿轮箱温高，谁有资质处理，浪高 1.8 米能出海吗</textarea><button class="btn mt" id="rg">路由</button><div id="rr" class="mt"></div>
   <div class="small mute mt">目前路由结果只记录在任务的感知信息里并给出建议，并不限制 Agent 实际能调用的工具。</div></div></div>`;
   const run = async () => { const out = $("#rr", b); try { const r = await post("/ontology/route", { text: $("#rt", b).value });
-    const o = r.ontology; out.innerHTML = `<div class="small mb">意图：<span class="tag pri">${r.intent}</span>${r.missing_assets.length ? ` <span class="tag crit">台账无此设备：${esc(r.missing_assets.join("、"))}</span>` : ""}</div>
+    const o = r.ontology; out.innerHTML = `<div class="small mb">意图：<span class="tag pri">${esc(r.intent)}</span>${r.missing_assets.length ? ` <span class="tag crit">台账无此设备：${esc(r.missing_assets.join("、"))}</span>` : ""}</div>
     <div><b class="small">识别到的本体概念</b><div class="chips">${Object.entries(o.concepts).map(([k, v]) => `<span class="chip">${k}${v === true ? "" : "：" + esc(Array.isArray(v) ? v.join(",") : v)}</span>`).join("") || '<span class="mute small">无</span>'}</div></div>
-    <div><b class="small">子图</b><div class="chips">${o.subgraphs.map(x => `<span class="chip">${x}</span>`).join("") || '<span class="mute small">无</span>'}</div></div>
-    <div><b class="small">候选工具</b><div class="chips">${o.tools.map(x => `<span class="chip">${x}</span>`).join("") || '<span class="mute small">无</span>'}</div></div>`; } catch (e) { out.innerHTML = `<span class="crit">${esc(e.message)}</span>`; } };
+    <div><b class="small">子图</b><div class="chips">${o.subgraphs.map(x => `<span class="chip">${esc(x)}</span>`).join("") || '<span class="mute small">无</span>'}</div></div>
+    <div><b class="small">候选工具</b><div class="chips">${o.tools.map(x => `<span class="chip">${esc(x)}</span>`).join("") || '<span class="mute small">无</span>'}</div></div>`; } catch (e) { out.innerHTML = `<span class="crit">${esc(e.message)}</span>`; } };
   $("#rg", b).onclick = run; run();
 };
 const shortIri = s => String(s || "").replace("urn:windom:data/", "").replace("urn:windom:ontology#", "wind:");
 const shaclRows = vs => vs.length ? `<table><tr><th>约束</th><th>节点</th><th>提示</th></tr>${vs.map(v => `<tr><td><span class="tag crit">${esc((v.component || "").replace("ConstraintComponent", ""))}</span></td><td class="small">${esc(shortIri(v.focus))}</td><td class="small">${esc(v.message || "")}</td></tr>`).join("")}</table>` : '<div class="small ok">无违规</div>';
 /* ---------------- 视图: 存储与查询（D05） ---------------- */
 /* ---------------- 视图: 设计模式 ---------------- */
+/* ---------------- 视图: 推理与质量（D06 + D08 + D10） ---------------- */
+ONTO.reasoning = async b => {
+  const [rc, ps, dq, rc2] = await Promise.all([
+    api("/ontology/rule-conflicts"), api("/ontology/prior-smoothing"),
+    api("/ontology/data-quality"), api(`/ontology/recall-compare?query=${encodeURIComponent("齿轮箱油温过高怎么处理")}`).catch(() => null)]);
+  const LV = ["", "1 级 关注", "2 级 告警", "3 级 严重"];
+  const rate = x => `${(x * 100).toFixed(1)}%`;
+  const sdqRow = (name, o, desc) => `<tr><td class="small"><b>${name}</b><div class="mute">${esc(desc)}</div></td>
+    <td>${o.bad ?? o.conflict_count ?? 0} / ${o.total ?? "—"}</td>
+    <td><span class="tag ${(o.good_rate ?? 0) >= 0.99 ? "ok" : (o.good_rate ?? 0) >= 0.95 ? "warn" : "crit"}">${rate(o.good_rate ?? 0)}</span></td></tr>`;
+
+  b.innerHTML = `<div class="card mb"><h3>推理与质量<span class="r">D06 语义推理 · D08 数据治理 · D10 检索质量</span></h3>
+    <div class="small">这一页回答三个问题：<b>规则算得对不对</b>（有没有两条规则同时命中并给出不同等级）、<b>先验怎么被工单修正</b>、<b>图与检索可不可信</b>（SDQ 与忠实度）。每个指标都给分子分母，可复算。</div></div>
+
+  <div class="grid g4 mb">
+    <div class="card kpi"><span class="l">规则条数</span><span class="v">${rc.rules}</span><span class="s mute">覆盖 ${rc.sensors} 个传感器</span></div>
+    <div class="card kpi"><span class="l">等级冲突</span><span class="v ${rc.critical ? "crit" : "ok"}">${rc.critical}</span><span class="s mute">可容忍重叠 ${rc.benign} 处</span></div>
+    <div class="card kpi"><span class="l">关系一致性</span><span class="v ${(dq.consistency.good_rate ?? 0) >= 0.99 ? "ok" : "warn"}">${rate(dq.consistency.good_rate ?? 0)}</span><span class="s mute">起止类型合规率</span></div>
+    <div class="card kpi"><span class="l">先验之和</span><span class="v ${Math.abs(ps.sum_prior - 1) < 1e-6 ? "ok" : "crit"}">${ps.sum_prior}</span><span class="s mute">平滑后必须为 1</span></div></div>
+
+  <div class="card mb"><h3>规则一致性检查<span class="r">文章点名的真实风险：阈值重叠且等级不同</span></h3>
+    <div class="small mb">同一传感器上两条规则的阈值区间若重叠，某个读数会同时命中它们。**重叠本身不一定是错**，真正的风险是重叠区间的**等级不同**——此时 <code>rule_eval</code> 返回两个等级，取哪个取决于遍历顺序，而系统不会报任何错。</div>
+    <div class="row mb"><label>探一次读数：<input id="rv" type="number" step="0.5" value="92" style="width:90px"> ℃</label>
+      <select id="rs">${(rc.per_sensor.length ? rc.per_sensor.map(p => `<option value="${esc(p.sensor)}">${esc(p.sensor_name)}（${p.rules} 条规则）</option>`).join("") : '<option value="gearbox_oil_temp">齿轮箱油温</option>')}</select>
+      <button class="btn" id="rb">判定</button><span id="rm" class="small"></span></div>
+    <div class="mt">${okTag(!rc.critical, "未发现等级冲突", `存在 ${rc.critical} 处等级冲突`)}<div class="small mt">${esc(rc.verdict)}</div></div>
+    ${rc.conflicts.length ? `<table class="mt"><tr><th>传感器</th><th>规则 A</th><th>规则 B</th><th>重叠区间</th><th>等级</th><th>判定</th></tr>${rc.conflicts.slice(0, 12).map(c => `<tr><td class="small">${esc(c.sensor_name)}</td><td class="small"><code>${esc(c.rule_a)}</code></td><td class="small"><code>${esc(c.rule_b)}</code></td><td class="small">${c.range[0] ?? "-∞"} ~ ${c.range[1] ?? "+∞"}</td><td class="small">${c.level_a} / ${c.level_b}</td><td><span class="tag ${c.severity === "critical" ? "crit" : ""}">${c.severity === "critical" ? "等级冲突" : "同等级"}</span></td></tr>`).join("")}</table>` : '<div class="small mute mt">当前每条规则独占一个传感器，无重叠。可临时插一条重叠规则验证检测有效（见测试 <code>test_rule_conflict_detection</code>）。</div>'}
+    <div id="rprobe" class="mt"></div></div>
+
+  <div class="grid g2 mb"><div class="card"><h3>先验平滑<span class="r">专家演绎 × 工单归纳</span></h3>
+    <div class="small mb">${esc(ps.fault_name)} · alpha = <b>${ps.alpha}</b> · Σfreq = <b>${ps.total_freq}</b></div>
+    <table><tr><th>原因</th><th>prior_base<br><span class="mute small">专家</span></th><th>freq<br><span class="mute small">工单</span></th><th>prior<br><span class="mute small">平滑后</span></th><th>Δ</th></tr>${ps.rows.map(r => `<tr><td class="small">${esc(r.cause)}</td><td>${esc(r.prior_base)}</td><td>${esc(r.freq)}</td><td><b>${(r.prior ?? 0).toFixed(4)}</b></td><td class="${(r.delta ?? 0) > 0 ? "crit" : "mute"}">${(r.delta ?? 0) > 0 ? "+" : ""}${esc(r.delta)}</td></tr>`).join("")}</table>
+    <div class="small mute mt">${esc(ps.note)}</div></div>
+  <div class="card"><h3>数据质量 SDQ<span class="r">完整性 · 一致性 · 时效性 · 血缘</span></h3>
+    <table><tr><th>维度</th><th>坏/总</th><th>达标率</th></tr>
+      ${sdqRow("完整性", dq.completeness, "实体缺 name")}
+      ${sdqRow("一致性", { ...dq.consistency, bad: dq.consistency.conflict_rate, total: 1 }, "关系起止类型合规")}
+      ${sdqRow("时效性", dq.timeliness, "已过期仍 active 的边")}
+      ${sdqRow("血缘", dq.lineage, "缺 source_type 的边")}</table>
+    <div class="small mute mt">${esc(dq.note)}</div></div></div>
+
+  <div class="card mb"><h3>三路召回对照<span class="r">纯向量 / 纯 BM25 / RRF 融合</span></h3>
+    ${rc2 && !rc2.error ? `<div class="small mb">query「<b>${esc(rc2.query)}</b>」，文档库 ${rc2.chunks} 个切分。三路各取 top-3：</div>
+    <table><tr><th>#</th><th>纯向量</th><th>纯 BM25</th><th>RRF 融合</th></tr>${[0, 1, 2].map(i => `<tr><td>${i + 1}</td>${["vector", "bm25", "rrf"].map(k => { const x = (rc2[k] || [])[i]; return `<td class="small">${x ? `${esc(x.doc_no)} §${esc(x.section || "")}<br><span class="mute">${x.score}</span>` : "—"}</td>`; }).join("")}</tr>`).join("")}</table>
+    <div class="small mt"><b>看差异</b>：向量把 §4.1 排第一（语义相近），BM25 把 §4.2 排第一（「齿轮箱油温」字面命中）——单路都有偏差，RRF 按名次融合两路。</div>
+    <div class="small mute">${esc(rc2.note)}</div>` : '<div class="small mute">文档库为空或接口不可用</div>'}</div>
+
+  <div class="card"><h3>Faithfulness 忠实度探针<span class="r">答案里哪些句子在来源中找不到依据</span></h3>
+    <div class="small mb">把答案切句，逐句检查关键词能否在 <code>sources</code> 里匹配到。**这是探针不是证明**：它只能发现"整句无中生有"，不能证明"这句是对的"。</div>
+    <div class="row mb"><select id="ft" style="min-width:280px"></select><button class="btn" id="fb">检查</button><span id="fm" class="small"></span></div>
+    <div id="fout" class="mt"></div></div>`;
+
+  // 探针
+  $("#rb", b).onclick = async () => {
+    const out = $("#rprobe");
+    try { const p = await api(`/ontology/rule-probe?value=${$("#rv", b).value}&sensor=${encodeURIComponent($("#rs", b).value)}`);
+      out.innerHTML = `<div class="small"><b>${esc(p.sensor_name)}</b> 读数 <b>${p.value}</b> 命中 ${p.hits.length} 条规则：</div>
+        <table class="mt"><tr><th>规则</th><th>等级</th><th>故障族</th></tr>${p.hits.map(h => `<tr><td class="small"><code>${esc(h.rule)}</code></td><td><span class="tag ${h.level >= 2 ? "crit" : h.level ? "warn" : "ok"}">${esc(h.level_name)}</span></td><td class="small">${esc(h.fault_key || "")}</td></tr>`).join("")}</table>
+        <div class="mt">${okTag(!p.ambiguous, "结论确定（各规则等级一致）", `结论不确定：同时命中 ${p.distinct_levels.length} 种等级 ${p.distinct_levels.join("/")}`)}</div>`;
+    } catch (e) { out.innerHTML = `<span class="crit">${esc(e.message)}</span>`; }
+  };
+  $("#rb", b).click();
+
+  // 忠实度：加载可复盘的任务
+  try {
+    const ts = await api("/agent/tasks?limit=40");
+    const ok = (ts || []).filter(t => t.status === "Completed");
+    $("#ft", b).innerHTML = ok.map(t => `<option value="${esc(t.id)}">${esc(String(t.query).slice(0, 46))}</option>`).join("");
+    if (ok.length) $("#ft", b).value = ok[0].id;   // select 不会自动取第一个 option 的值
+    const run = async () => {
+      const tid = $("#ft", b).value; const out = $("#fout", b);
+      if (!tid) { out.innerHTML = '<span class="mute">没有可复盘的已完成任务</span>'; return; }
+      out.innerHTML = '<span class="mute">检查中…</span>';
+      try { const f = await api(`/ontology/faithfulness?task_id=${encodeURIComponent(tid)}`);
+        if (f.error) { out.innerHTML = `<span class="warn">${esc(f.error)}</span>`; return; }
+        $("#fm", b).textContent = `${f.grounded}/${f.sentences} 句有依据`;
+        out.innerHTML = `<div class="row mb">${okTag(f.rate >= 0.8, `忠实度 ${(f.rate * 100).toFixed(1)}%`, `忠实度 ${(f.rate * 100).toFixed(1)}%，偏低`)}
+          <span class="tag">来源 ${f.sources} 条</span><span class="tag">声明式 ${f.disclaimed}</span><span class="tag">模板跳过 ${f.boilerplate_skipped}</span>${f.data_driven ? '<span class="tag warn">统计类（数据来自 API）</span>' : ""}</div>
+        ${f.ungrounded.length ? `<div class="small"><b>无依据的句子</b>（值得人看一眼）</div>${f.ungrounded.map(x => `<div class="ref"><span class="tag crit">${x.hit}/${x.keywords}</span> ${esc(x.sentence)}</div>`).join("")}` : '<div class="small ok">所有实质句子都能在来源中找到依据</div>'}
+        <div class="small mute mt">${esc(f.note)}</div>`;
+      } catch (e) { out.innerHTML = `<span class="crit">${esc(e.message)}</span>`; }
+    };
+    $("#fb", b).onclick = run; run();
+  } catch (e) { $("#fout", b).innerHTML = `<span class="crit">${esc(e.message)}</span>`; }
+};
+
 ONTO.patterns = async b => {
   const [d, st] = await Promise.all([api("/ontology/patterns"), api("/ontology/schema")]);
   const R = st.relations || [];
@@ -477,7 +563,7 @@ ONTO.store = async b => {
   <div class="card mb"><h3>两套本体、两套 IRI<span class="r">按 RDF 语义不可合并</span></h3>
     <div class="small mb">离线示范本体 <code>${esc(v.offline_ns)}</code>（${v.offline_classes} 类 / ${v.offline_objects} 个对象属性）与运行时导出 <code>${esc(v.runtime_ns)}</code>（${v.runtime_classes} 类 / ${v.runtime_objects} 个关系）。</div>
     <div class="small mb">同名的只有 <b>${v.same.length}</b> 个：${v.same.map(x => `<span class="tag ok">${esc(x)}</span>`).join(" ")}——纯属 <code>_prop()</code> 把 snake_case 机械转成 camelCase 时碰巧撞上。其余全部错开（<span class="tag warn">${v.renamed.length} 个改名</span>）。</div>
-    <table><tr><th>离线谓词</th><th>运行时谓词</th><th>性质</th></tr>${v.rows.map(r => { const t = VST[r.status] || ["", r.status]; return `<tr><td class="small"><code>${esc(r.offline)}</code></td><td class="small">${r.runtime ? `<code>${esc(r.runtime)}</code>` : '<span class="crit">无</span>'}</td><td><span class="tag ${t[0]}">${t[1]}</span></td></tr>`; }).join("")}</table>
+    <table><tr><th>离线谓词</th><th>运行时谓词</th><th>性质</th></tr>${v.rows.map(r => { const t = VST[r.status] || ["", r.status]; return `<tr><td class="small"><code>${esc(r.offline)}</code></td><td class="small">${r.runtime ? `<code>${esc(r.runtime)}</code>` : '<span class="crit">无</span>'}</td><td><span class="tag ${t[0]}">${esc(t[1])}</span></td></tr>`; }).join("")}</table>
     <div class="mt">${okTag(v.mergeable, "可合并", "不可直接合并")}<div class="small mt">${esc(v.note)}</div></div></div>
 
   <div class="card"><h3>映射覆盖率<span class="r">指标要长在一条会失败的检查上</span></h3>
@@ -597,7 +683,7 @@ VIEWS.review = async el => {
 };
 function ingestModal() {
   const m = modal(`<h2>知识抽取 <span class="x">✕</span></h2><label>来源编号<input id="isrc" value="RPT-2026-1027-017"></label><label>文本<textarea id="itx" style="min-height:150px">7 月 12 日，WT-017 在高负荷运行期间出现齿轮箱油温持续升高。现场检查发现冷却器进风口积尘严重，清理滤网并补充润滑油后，温度恢复正常。</textarea></label><button class="btn primary" id="igo">抽取并校验（LLM + 五层校验）</button><div id="ires" class="mt small"></div>`);
-  $("#igo", m.el).onclick = async () => { $("#ires", m.el).textContent = "抽取中…"; try { const r = await post("/knowledge/ingest", { text: $("#itx", m.el).value, source_id: $("#isrc", m.el).value }); const d = r.data; $("#ires", m.el).innerHTML = d ? `<b>${esc(r.answer)}</b>${d.records.map(x => `<div class="ref">候选 #${x.candidate_id} ${esc(x.fault || "")} → <b>${x.disposition}</b>${x.needs_expert ? "（需专家）" : ""}<br>${esc(x.reason || "")}</div>`).join("")}` : esc(r.answer); } catch (e) { $("#ires", m.el).innerHTML = `<span class="crit">${esc(e.message)}</span>`; } };
+  $("#igo", m.el).onclick = async () => { $("#ires", m.el).textContent = "抽取中…"; try { const r = await post("/knowledge/ingest", { text: $("#itx", m.el).value, source_id: $("#isrc", m.el).value }); const d = r.data; $("#ires", m.el).innerHTML = d ? `<b>${esc(r.answer)}</b>${d.records.map(x => `<div class="ref">候选 #${esc(x.candidate_id)} ${esc(x.fault || "")} → <b>${esc(x.disposition)}</b>${x.needs_expert ? "（需专家）" : ""}<br>${esc(x.reason || "")}</div>`).join("")}` : esc(r.answer); } catch (e) { $("#ires", m.el).innerHTML = `<span class="crit">${esc(e.message)}</span>`; } };
 }
 function candModal(r, reload) {
   const v = r.validation || {}, n = r.payload; const L = { L1_format: "1 格式校验", L2_terms: "2 术语校验", L3_graph: "3 图谱约束", L4_cross: "4 数据交叉验证", L5_expert: "5 专家审核" };
@@ -612,9 +698,9 @@ function candModal(r, reload) {
 VIEWS.wo = async el => {
   const load = async () => {
     const st = $("#ws")?.value || ""; const [list, ap] = await Promise.all([api(`/workorders?farm=${S.farm}${st ? "&status=" + st : ""}&limit=60`), api("/approvals")]); if (S.view !== "wo") return;
-    el.innerHTML = `${ap.length ? `<div class="card mb"><h3>待我审批 <span class="r">${ap.length} 项</span></h3><table><tr><th>工单</th><th>设备</th><th>类型</th><th>级别</th><th>已等待</th><th></th></tr>${ap.map(a => `<tr><td><a class="wl" data-id="${a.wo_id}">${esc(a.wo_no)}</a> ${esc(a.title)}</td><td>${a.asset_code}</td><td>${a.wo_type === "emergency" ? '<span class="tag crit">紧急</span>' : '<span class="tag">普通</span>'}</td><td><span class="tag ${a.level === "L3" ? "crit" : "warn"}">${a.level}${a.level === "L3" ? " 第" + a.stage + "签" : ""}</span></td><td class="${a.waiting_min > 30 && a.wo_type === "emergency" ? "crit" : ""}">${fmt(a.waiting_min, 0)} min</td><td><button class="btn small wl2" data-id="${a.wo_id}">审阅</button></td></tr>`).join("")}</table></div>` : ""}
+    el.innerHTML = `${ap.length ? `<div class="card mb"><h3>待我审批 <span class="r">${ap.length} 项</span></h3><table><tr><th>工单</th><th>设备</th><th>类型</th><th>级别</th><th>已等待</th><th></th></tr>${ap.map(a => `<tr><td><a class="wl" data-id="${a.wo_id}">${esc(a.wo_no)}</a> ${esc(a.title)}</td><td>${esc(a.asset_code)}</td><td>${a.wo_type === "emergency" ? '<span class="tag crit">紧急</span>' : '<span class="tag">普通</span>'}</td><td><span class="tag ${a.level === "L3" ? "crit" : "warn"}">${esc(a.level)}${a.level === "L3" ? " 第" + esc(a.stage) + "签" : ""}</span></td><td class="${a.waiting_min > 30 && a.wo_type === "emergency" ? "crit" : ""}">${fmt(a.waiting_min, 0)} min</td><td><button class="btn small wl2" data-id="${a.wo_id}">审阅</button></td></tr>`).join("")}</table></div>` : ""}
     <div class="toolbar"><select id="ws"><option value="">全部状态</option>${Object.entries(WO_STATUS).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select></div>
-    <div class="card"><table><tr><th>工单号</th><th>设备</th><th>标题</th><th>类型</th><th>预警</th><th>状态</th><th>响应</th><th>修复</th><th>创建</th></tr>${list.map(w => `<tr class="click" data-id="${w.id}"><td>${esc(w.wo_no)}</td><td>${w.asset_code}</td><td>${esc(w.title)}</td><td>${w.wo_type === "emergency" ? '<span class="tag crit">紧急</span>' : w.wo_type === "routine" ? '<span class="tag">例行</span>' : '<span class="tag pri">普通</span>'}</td><td>${w.warning_level ? lvTag(w.warning_level) : "—"}</td><td><span class="tag ${w.status === "closed" ? "ok" : w.status === "pending_approval" ? "warn" : ""}">${WO_STATUS[w.status]}</span></td><td class="${w.response_minutes > 30 ? "crit" : ""}">${w.response_minutes != null ? fmt(w.response_minutes, 0) + "m" : "—"}</td><td>${w.repair_minutes != null ? fmt(w.repair_minutes, 0) + "m" : "—"}</td><td class="small">${ago(w.created_at)}</td></tr>`).join("")}</table></div>`;
+    <div class="card"><table><tr><th>工单号</th><th>设备</th><th>标题</th><th>类型</th><th>预警</th><th>状态</th><th>响应</th><th>修复</th><th>创建</th></tr>${list.map(w => `<tr class="click" data-id="${w.id}"><td>${esc(w.wo_no)}</td><td>${esc(w.asset_code)}</td><td>${esc(w.title)}</td><td>${w.wo_type === "emergency" ? '<span class="tag crit">紧急</span>' : w.wo_type === "routine" ? '<span class="tag">例行</span>' : '<span class="tag pri">普通</span>'}</td><td>${w.warning_level ? lvTag(w.warning_level) : "—"}</td><td><span class="tag ${w.status === "closed" ? "ok" : w.status === "pending_approval" ? "warn" : ""}">${esc(WO_STATUS[w.status] || w.status)}</span></td><td class="${w.response_minutes > 30 ? "crit" : ""}">${w.response_minutes != null ? fmt(w.response_minutes, 0) + "m" : "—"}</td><td>${w.repair_minutes != null ? fmt(w.repair_minutes, 0) + "m" : "—"}</td><td class="small">${ago(w.created_at)}</td></tr>`).join("")}</table></div>`;
     $("#ws").value = st; $("#ws").onchange = load;
     $$("tr.click", el).forEach(tr => tr.onclick = () => woDetail(+tr.dataset.id, load)); $$(".wl,.wl2", el).forEach(a => a.onclick = () => woDetail(+a.dataset.id, load));
   }; await load();
@@ -623,7 +709,7 @@ async function woDetail(id, reload) {
   const d = await api("/workorders/" + id), w = d.workorder, u = S.user.perms, can = p => u.includes("*") || u.includes(p);
   const pend = d.approvals.find(a => a.status === "pending");
   const m = modal(`<h2>${esc(w.wo_no)} ${esc(w.title)} <span class="tag ${w.wo_type === "emergency" ? "crit" : "pri"}">${w.wo_type === "emergency" ? "紧急" : w.wo_type === "routine" ? "例行" : "普通"}</span> <span class="tag">${WO_STATUS[w.status]}</span><span class="x">✕</span></h2>
-  <div class="kv"><div>设备</div><div>${w.asset_code} ${w.comp_code || ""}</div><div>预警级别</div><div>${w.warning_level ? lvTag(w.warning_level) : "—"} 审批级别 <span class="tag">${w.risk_level || "—"}</span></div><div>说明</div><div style="white-space:pre-wrap">${esc(w.description || "")}</div>
+  <div class="kv"><div>设备</div><div>${esc(w.asset_code)} ${esc(w.comp_code || "")}</div><div>预警级别</div><div>${w.warning_level ? lvTag(w.warning_level) : "—"} 审批级别 <span class="tag">${esc(w.risk_level || "—")}</span></div><div>说明</div><div style="white-space:pre-wrap">${esc(w.description || "")}</div>
   <div>疑似原因</div><div>${(w.causes || []).map(c => esc(c.name) + (c.probability ? ` (${pct(c.probability)})` : "")).join("；") || "—"}</div><div>措施</div><div>${(w.actions || []).map(a => esc(a.name)).join("；") || "—"}</div>
   <div>备件</div><div>${(w.parts || []).map(p => `${esc(p.code)} ${esc(p.name)} <span class="tag ${p.available >= 1 ? "ok" : "crit"}">${p.available >= 1 ? "已预占" : "缺货"}</span>`).join("；") || "—"}</div><div>班组</div><div>${(w.crew || []).map(c => esc(c.name)).join("、") || "—"}</div><div>船舶/窗口</div><div>${esc(w.vessel || "—")} ${w.window_start ? tm(w.window_start) + " ~ " + tm(w.window_end).slice(11) : ""}</div>
   <div>安全结论</div><div>${esc(w.safety?.verdict || "—")} ${(w.safety?.conditions || []).map(c => `<div class="small">· ${esc(c)}</div>`).join("")}</div><div>证据</div><div>${(w.evidence || []).map(e => `<div class="small">· ${esc(e.title)}</div>`).join("") || "—"}</div>
@@ -637,7 +723,7 @@ async function woDetail(id, reload) {
   if (pend) {
     const need = { L1: "approve:L1", L2: "approve:L2", L3: "approve:L3" }[pend.level];
     if (can(need)) {
-      act.insertAdjacentHTML("beforeend", `<label>审批意见<input id="cm"></label>${pend.level === "L3" ? `<label>作业票号（L3 必填，双人确认：当前第 ${pend.stage} 签）<input id="pn" value="${pend.permit_no || ""}" placeholder="如 PT-2026-0101"></label>` : ""}`);
+      act.insertAdjacentHTML("beforeend", `<label>审批意见<input id="cm"></label>${pend.level === "L3" ? `<label>作业票号（L3 必填，双人确认：当前第 ${pend.stage} 签）<input id="pn" value="${esc(pend.permit_no || "")}" placeholder="如 PT-2026-0101"></label>` : ""}`);
       btn("同意", "ok", () => post(`/workorders/${id}/decision`, { decision: "approve", comment: $("#cm", m.el).value, modifications: pend.level === "L3" ? { permit_no: $("#pn", m.el).value } : null }));
       btn("驳回", "danger", () => post(`/workorders/${id}/decision`, { decision: "reject", comment: $("#cm", m.el).value }));
     } else act.insertAdjacentHTML("beforeend", `<div class="small warn">需 ${pend.level} 授权人员审批，当前角色无权限。</div>`);
@@ -659,7 +745,7 @@ VIEWS.reports = async el => {
     <div class="card mb"><h3>📄 ${rep.period_key} 绩效小结（LLM 生成，数字来自 KPI）</h3><div class="md">${md(rep.narrative || "")}</div></div>
     <div class="grid g4 mb"><div class="card kpi"><span class="l">工单总数</span><span class="v">${w.total}</span><span class="s mute">紧急 ${w.emergencies} · 已关闭 ${w.closed}</span></div><div class="card kpi"><span class="l">自动派发率</span><span class="v ${w.auto_dispatch_rate != null && w.auto_dispatch_rate < .95 ? "crit" : "ok"}">${pct(w.auto_dispatch_rate)}</span><span class="s mute">目标 ≥ 95% · 样本 ${w.auto_pool}</span></div><div class="card kpi"><span class="l">紧急响应均值</span><span class="v">${fmt(w.avg_response_minutes_emergency, 1)}<small>min</small></span><span class="s mute">目标 ≤ 30 min</span></div><div class="card kpi"><span class="l">平均修复时长 MTTR</span><span class="v">${fmt(w.mttr_minutes, 0)}<small>min</small></span><span class="s mute">监控覆盖率 ${pct(k.monitor_coverage)}</span></div></div>
     <div class="grid g2 mb"><div class="card"><h3>故障类型分布</h3><div id="rc1" class="chart"></div></div><div class="card"><h3>告警分级</h3><div id="rc2" class="chart"></div></div></div>
-    <div class="card"><h3>规范量化指标达标表（T/CEATEC XXX—2025）</h3><table><tr><th>条款</th><th>指标</th><th>要求</th><th>实测</th><th>结论</th><th>说明</th></tr>${comp.map(c => `<tr><td>${c.clause}</td><td>${esc(c.name)}</td><td>${esc(c.target)}</td><td>${esc(c.actual)}</td><td>${c.ok == null ? `<span class="tag">${c.scope === "系统度量" ? "样本不足" : c.scope}</span>` : `<span class="tag ${c.ok ? "ok" : "crit"}">${c.ok ? "达标" : "未达标"}</span>`}</td><td class="small mute">${esc(c.how)}</td></tr>`).join("")}</table></div>`;
+    <div class="card"><h3>规范量化指标达标表（T/CEATEC XXX—2025）</h3><table><tr><th>条款</th><th>指标</th><th>要求</th><th>实测</th><th>结论</th><th>说明</th></tr>${comp.map(c => `<tr><td>${esc(c.clause)}</td><td>${esc(c.name)}</td><td>${esc(c.target)}</td><td>${esc(c.actual)}</td><td>${c.ok == null ? `<span class="tag">${c.scope === "系统度量" ? "样本不足" : c.scope}</span>` : `<span class="tag ${c.ok ? "ok" : "crit"}">${c.ok ? "达标" : "未达标"}</span>`}</td><td class="small mute">${esc(c.how)}</td></tr>`).join("")}</table></div>`;
     $("#rp").value = period; $("#rp").onchange = () => run($("#rp").value); $("#rf").onclick = async () => { await api(`/reports/${period}?farm=${S.farm}&force=true`); run(period); };
     const FN = { GearboxOilTempHigh: "齿轮箱油温高", GearboxVibrationHigh: "齿轮箱振动", GeneratorWindingTempHigh: "发电机绕组温高", GeneratorBearingTempHigh: "发电机轴承温高", ConverterIGBTTempHigh: "变流器过温", HydraulicPressureLow: "液压压力低", MainBearingTempHigh: "主轴承温高", TowerVibrationHigh: "塔筒振动" };
     chart($("#rc1"), { tooltip: {}, series: [{ type: "pie", radius: ["40%", "70%"], label: { color: "#cfe3f8" }, data: (k.top_faults || []).map(f => ({ name: FN[f.fault_key] || f.fault_key || "例行", value: f.n })) }] });
@@ -670,10 +756,10 @@ VIEWS.reports = async el => {
 /* ---------------- 视图: 资源与调度 ---------------- */
 VIEWS.resources = async el => {
   const [r, cf, st] = await Promise.all([api("/resources?farm=" + S.farm), api("/dispatch/cross-farm"), api("/strategies")]);
-  el.innerHTML = `<div class="grid g2 mb"><div class="card"><h3>备件库存</h3><table><tr><th>编码</th><th>名称</th><th>库存</th><th>预占</th><th>到货</th></tr>${r.spares.map(s => `<tr><td>${s.code}</td><td>${esc(s.name)}</td><td class="${s.stock - s.reserved < 1 ? "crit" : ""}">${s.stock}</td><td>${s.reserved}</td><td>${s.lead_days}天</td></tr>`).join("")}</table></div>
-  <div class="card"><h3>人员资质</h3><table><tr><th>姓名</th><th>角色</th><th>资质</th><th>证书到期</th></tr>${r.personnel.map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.role)}</td><td class="small">${p.quals.join(",")}</td><td class="${new Date(p.cert_expire) < new Date() ? "crit" : ""}">${p.cert_expire}${new Date(p.cert_expire) < new Date() ? " 已过期" : ""}</td></tr>`).join("")}</table>
-  <h3 class="mt">船舶 / 海况窗口</h3>${r.vessels.map(v => `<div class="small">⚓ ${esc(v.name)} ${v.vtype} 浪高≤${v.max_wave}m 风速≤${v.max_wind}m/s <span class="tag">${v.status}</span></div>`).join("")}<div class="mt small"><b>未来可出海窗口</b>（浪高≤1.5m、风速≤12m/s、能见度≥2km，白天）${r.windows.map(w => `<div class="ref">${tm(w.start)} ~ ${tm(w.end).slice(11)} · ${w.hours}h · 最大浪高 ${fmt(w.max_wave, 1)}m</div>`).join("") || '<div class="mute">96 小时内无窗口</div>'}</div></div></div>
-  <div class="grid g2"><div class="card"><h3>跨场调度（规范 6.4.3）</h3>${cf.farms.map(f => `<div class="ref"><b>${f.farm}</b> ${esc(f.name)}：未结工单 ${f.open_workorders.length} · 可用人员 ${f.crew_available} · 船舶 ${f.vessels_available} · 人均负荷 ${f.load_per_crew}</div>`).join("")}${cf.suggestions.map(s => `<div class="small warn">💡 ${esc(s)}</div>`).join("")}<div class="mt"><button class="btn" id="ask-cf">让总控 Agent 给出跨场调度方案</button></div></div>
+  el.innerHTML = `<div class="grid g2 mb"><div class="card"><h3>备件库存</h3><table><tr><th>编码</th><th>名称</th><th>库存</th><th>预占</th><th>到货</th></tr>${r.spares.map(s => `<tr><td>${esc(s.code)}</td><td>${esc(s.name)}</td><td class="${s.stock - s.reserved < 1 ? "crit" : ""}">${esc(s.stock)}</td><td>${esc(s.reserved)}</td><td>${esc(s.lead_days)}天</td></tr>`).join("")}</table></div>
+  <div class="card"><h3>人员资质</h3><table><tr><th>姓名</th><th>角色</th><th>资质</th><th>证书到期</th></tr>${r.personnel.map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.role)}</td><td class="small">${p.quals.join(",")}</td><td class="${new Date(p.cert_expire) < new Date() ? "crit" : ""}">${esc(p.cert_expire)}${new Date(p.cert_expire) < new Date() ? " 已过期" : ""}</td></tr>`).join("")}</table>
+  <h3 class="mt">船舶 / 海况窗口</h3>${r.vessels.map(v => `<div class="small">⚓ ${esc(v.name)} ${esc(v.vtype)} 浪高≤${esc(v.max_wave)}m 风速≤${esc(v.max_wind)}m/s <span class="tag">${esc(v.status)}</span></div>`).join("")}<div class="mt small"><b>未来可出海窗口</b>（浪高≤1.5m、风速≤12m/s、能见度≥2km，白天）${r.windows.map(w => `<div class="ref">${tm(w.start)} ~ ${tm(w.end).slice(11)} · ${w.hours}h · 最大浪高 ${fmt(w.max_wave, 1)}m</div>`).join("") || '<div class="mute">96 小时内无窗口</div>'}</div></div></div>
+  <div class="grid g2"><div class="card"><h3>跨场调度（规范 6.4.3）</h3>${cf.farms.map(f => `<div class="ref"><b>${esc(f.farm)}</b> ${esc(f.name)}：未结工单 ${f.open_workorders.length} · 可用人员 ${f.crew_available} · 船舶 ${f.vessels_available} · 人均负荷 ${f.load_per_crew}</div>`).join("")}${cf.suggestions.map(s => `<div class="small warn">💡 ${esc(s)}</div>`).join("")}<div class="mt"><button class="btn" id="ask-cf">让总控 Agent 给出跨场调度方案</button></div></div>
   <div class="card"><h3>统一运维策略（需授权人员发布）</h3>${st.map(s => `<div class="ref"><b>${esc(s.title)}</b> <span class="tag ${s.status === "published" ? "ok" : ""}">${s.status === "published" ? "已发布" : "草稿"}</span>${(s.content.items || []).map(i => `<div class="small">· ${esc(i.suggest)}</div>`).join("")}${s.status === "draft" && S.user.perms.some(p => ["*", "strategy:publish"].includes(p)) ? `<button class="btn small pub" data-id="${s.id}">发布到全部风场</button>` : ""}</div>`).join("") || '<div class="mute small">暂无（改进 Agent 月度迭代后生成）</div>'}</div></div>`;
   $("#ask-cf").onclick = () => { go("chat"); setTimeout(() => ask("对比两个风场的人员与备件，给出跨场调配建议"), 50); };
   $$(".pub", el).forEach(b => b.onclick = async () => { try { await post(`/strategies/${b.dataset.id}/publish`); toast("策略已发布", ""); go("resources"); } catch (e) { toast("发布失败", e.message, "warn"); } });
@@ -682,24 +768,24 @@ VIEWS.resources = async el => {
 /* ---------------- 视图: 审计 ---------------- */
 VIEWS.audit = async el => {
   const tasks = await api("/agent/tasks?limit=40"); const can = S.user.perms.some(p => ["*", "approve:L3"].includes(p));
-  el.innerHTML = `<div class="toolbar">${can ? '<button class="btn" id="vf">校验审计哈希链（WORM）</button><span id="vr" class="small"></span>' : ""}</div><div class="card"><h3>Agent 任务</h3><table><tr><th>时间</th><th>类型</th><th>请求</th><th>发起人</th><th>状态</th><th>风险</th><th>Token</th><th>工具</th></tr>${tasks.map(t => `<tr class="click" data-id="${t.id}"><td class="small">${tm(t.created_at)}</td><td>${t.kind}</td><td>${esc(t.query.slice(0, 50))}</td><td>${t.requester}</td><td><span class="tag ${t.status === "Completed" ? "ok" : t.status === "Rejected" || t.status === "Failed" ? "crit" : "warn"}">${TASK_STATUS[t.status] || t.status}</span></td><td>${t.risk_level || "—"}</td><td>${t.tokens}</td><td>${t.tool_calls}</td></tr>`).join("")}</table></div>`;
+  el.innerHTML = `<div class="toolbar">${can ? '<button class="btn" id="vf">校验审计哈希链（WORM）</button><span id="vr" class="small"></span>' : ""}</div><div class="card"><h3>Agent 任务</h3><table><tr><th>时间</th><th>类型</th><th>请求</th><th>发起人</th><th>状态</th><th>风险</th><th>Token</th><th>工具</th></tr>${tasks.map(t => `<tr class="click" data-id="${t.id}"><td class="small">${tm(t.created_at)}</td><td>${esc(t.kind)}</td><td>${esc(t.query.slice(0, 50))}</td><td>${esc(t.requester)}</td><td><span class="tag ${t.status === "Completed" ? "ok" : t.status === "Rejected" || t.status === "Failed" ? "crit" : "warn"}">${TASK_STATUS[t.status] || t.status}</span></td><td>${t.risk_level || "—"}</td><td>${t.tokens}</td><td>${t.tool_calls}</td></tr>`).join("")}</table></div>`;
   $$("tr.click", el).forEach(tr => tr.onclick = () => traceModal(tr.dataset.id));
   if (can) $("#vf").onclick = async () => { const r = await api("/audit/verify"); $("#vr").innerHTML = r.ok ? `<span class="ok">✓ 哈希链完整，已校验 ${r.checked} 条</span>` : `<span class="crit">✗ 在 #${r.broken_at} 处断裂</span>`; };
 };
 async function traceModal(id) {
   const d = await api("/audit/traces/" + id), t = d.task, u = S.user.perms, can = p => u.includes("*") || u.includes(p);
-  const m = modal(`<h2>执行轨迹 <span class="tag">${TASK_STATUS[t.status]}</span><span class="x">✕</span></h2><div class="kv"><div>trace_id</div><div>${t.trace_id}</div><div>请求</div><div>${esc(t.query)}</div><div>发起人</div><div>${t.requester}（${t.role}）</div><div>风险/置信度</div><div>${t.risk_level || "—"} / ${d.result.confidence ?? "—"}</div><div>模型</div><div>${esc((t.models || []).join(", "))} · ${t.tokens} tokens · ${t.tool_calls} 次工具 · ${t.steps} 个检查点</div></div>
+  const m = modal(`<h2>执行轨迹 <span class="tag">${TASK_STATUS[t.status]}</span><span class="x">✕</span></h2><div class="kv"><div>trace_id</div><div>${esc(t.trace_id)}</div><div>请求</div><div>${esc(t.query)}</div><div>发起人</div><div>${esc(t.requester)}（${esc(t.role)}）</div><div>风险/置信度</div><div>${esc(t.risk_level || "—")} / ${d.result.confidence ?? "—"}</div><div>模型</div><div>${esc((t.models || []).join(", "))} · ${t.tokens} tokens · ${t.tool_calls} 次工具 · ${t.steps} 个检查点</div></div>
   <div class="row mt">${["pause", "resume", "cancel", "rollback"].map(a => `<button class="btn small tk" data-a="${a}" ${can("task:takeover") ? "" : "disabled"}>${{ pause: "⏸ 暂停/接管", resume: "▶ 恢复", cancel: "⏹ 终止", rollback: "↩ 回滚" }[a]}</button>`).join("")}<span id="tkr" class="small"></span></div>
   <div class="mt"><b>计划 / 事件时间线</b><div class="timeline">${d.events.filter(e => !["output", "state"].includes(e.type)).map(e => `<div class="it"><span class="tag">${AGENT[e.agent] || e.agent}</span> <b>${e.type}</b> <span class="mute small">${tm(e.ts).slice(11)}</span><div class="small mute">${esc(JSON.stringify(e.payload).slice(0, 260))}</div></div>`).join("")}</div></div>
-  <div class="mt"><b>审计记录（哈希链）</b><table><tr><th>#</th><th>动作</th><th>执行者</th><th>hash</th></tr>${d.audit.map(a => `<tr><td>${a.id}</td><td>${a.action}<div class="small mute">${esc(JSON.stringify(a.detail).slice(0, 140))}</div></td><td>${a.actor}</td><td class="small mute">${a.hash.slice(0, 10)}…</td></tr>`).join("")}</table></div>`);
-  $$(".tk", m.el).forEach(b => b.onclick = async () => { try { const r = await post(`/agent/tasks/${id}/takeover`, { action: b.dataset.a }); $("#tkr", m.el).innerHTML = `<span class="ok">已执行 ${b.dataset.a}</span>`; } catch (e) { $("#tkr", m.el).innerHTML = `<span class="crit">${esc(e.message)}</span>`; } });
+  <div class="mt"><b>审计记录（哈希链）</b><table><tr><th>#</th><th>动作</th><th>执行者</th><th>hash</th></tr>${d.audit.map(a => `<tr><td>${a.id}</td><td>${esc(a.action)}<div class="small mute">${esc(JSON.stringify(a.detail).slice(0, 140))}</div></td><td>${esc(a.actor)}</td><td class="small mute">${a.hash.slice(0, 10)}…</td></tr>`).join("")}</table></div>`);
+  $$(".tk", m.el).forEach(b => b.onclick = async () => { try { const r = await post(`/agent/tasks/${id}/takeover`, { action: b.dataset.a }); $("#tkr", m.el).innerHTML = `<span class="ok">已执行 ${esc(b.dataset.a)}</span>`; } catch (e) { $("#tkr", m.el).innerHTML = `<span class="crit">${esc(e.message)}</span>`; } });
 }
 
 /* ---------------- 视图: 模型与改进 ---------------- */
 VIEWS.models = async el => {
   const d = await api("/models"), can = S.user.perms.some(p => ["*", "approve:L3"].includes(p));
   el.innerHTML = `<div class="toolbar">${can ? '<button class="btn" id="it">立即执行改进迭代（RCA + 参数校准 + 黄金集门禁）</button>' : ""}<button class="btn" id="ask-m">让改进 Agent 评估模型准确性</button><span id="ir" class="small"></span></div>
-  <div class="grid g2"><div class="card"><h3>模型注册表</h3><table><tr><th>模型</th><th>版本</th><th>状态</th><th>黄金集Top1</th><th>创建</th></tr>${d.models.map(m => `<tr><td>${m.name}</td><td>${m.version}</td><td><span class="tag ${m.status === "active" ? "ok" : m.status === "rejected" ? "crit" : ""}">${m.status}</span></td><td>${pct(m.metrics?.golden?.top1)}</td><td class="small">${tm(m.created_at)}</td></tr>`).join("")}</table></div>
+  <div class="grid g2"><div class="card"><h3>模型注册表</h3><table><tr><th>模型</th><th>版本</th><th>状态</th><th>黄金集Top1</th><th>创建</th></tr>${d.models.map(m => `<tr><td>${esc(m.name)}</td><td>${esc(m.version)}</td><td><span class="tag ${m.status === "active" ? "ok" : m.status === "rejected" ? "crit" : ""}">${esc(m.status)}</span></td><td>${pct(m.metrics?.golden?.top1)}</td><td class="small">${tm(m.created_at)}</td></tr>`).join("")}</table></div>
   <div class="card"><h3>后台作业</h3><table><tr><th>作业</th><th>最近</th><th>状态</th></tr>${Object.entries(d.jobs).map(([k, v]) => `<tr><td>${k}</td><td class="small">${ago(v.ts)}</td><td>${v.ok ? '<span class="tag ok">正常</span>' : `<span class="tag crit">${esc(v.error || "失败")}</span>`}</td></tr>`).join("")}</table></div></div>`;
   $("#ask-m").onclick = () => { go("chat"); setTimeout(() => ask("评估诊断模型的准确性，并说明维修反馈情况"), 50); };
   if (can) $("#it").onclick = async () => { $("#ir").textContent = "迭代中…"; try { const r = await post("/models/iterate?force=true"); $("#ir").innerHTML = `<span class="ok">${esc(JSON.stringify(r.decision))}</span>`; setTimeout(() => go("models"), 1500); } catch (e) { $("#ir").innerHTML = `<span class="crit">${esc(e.message)}</span>`; } };
@@ -708,11 +794,11 @@ VIEWS.models = async el => {
 /* ---------------- 视图: 仿真与边缘 ---------------- */
 VIEWS.sim = async el => {
   const [sc, ed] = await Promise.all([api("/sim/scenarios"), api("/edge/status")]), can = S.user.perms.some(p => ["*", "approve:L3"].includes(p)); const e = ed.edge, s = ed.storage;
-  el.innerHTML = `<div class="grid g2"><div class="card"><h3>故障注入（联调/演示）</h3>${can ? `<label>设备<input id="ia" value="WT-045"></label><label>场景<select id="is">${sc.scenarios.map(x => `<option value="${x.scenario}">${x.fault_name} → ${x.cause}</option>`).join("")}</select></label><label>回填发展分钟数（立即越限）<input id="ib" type="number" value="25"></label><button class="btn ok" id="ij">注入</button> <button class="btn" id="ic">清除全部</button><div id="ir2" class="small mt"></div>` : '<div class="mute">需 approve:L3 权限（审批人/管理员）</div>'}<div class="mt small"><b>活动故障</b>${sc.active.map(a => `<div>${a.asset_code} · ${a.scenario}</div>`).join("") || '<span class="mute"> 无</span>'}</div></div>
-  <div class="card"><h3>边缘节点（规范 5.3 / 6.3）</h3>${e ? `<div class="kv"><div>节点</div><div>${e.node}</div><div>链路</div><div class="${e.link_up ? "ok" : "crit"}">${e.link_up ? "在线" : "断开（本地缓存中）"}</div><div>待上传</div><div>${e.pending} 行</div><div>缓存时长</div><div>${e.cache_span_hours} h（保留 ≥ ${e.cache_hours}h）</div></div>${can ? `<div class="mt"><button class="btn danger" id="ld">模拟海缆断链</button> <button class="btn ok" id="lu">恢复链路（自动续传）</button></div>` : ""}` : '<div class="mute">仿真器未启用</div>'}
+  el.innerHTML = `<div class="grid g2"><div class="card"><h3>故障注入（联调/演示）</h3>${can ? `<label>设备<input id="ia" value="WT-045"></label><label>场景<select id="is">${sc.scenarios.map(x => `<option value="${esc(x.scenario)}">${esc(x.fault_name)} → ${esc(x.cause)}</option>`).join("")}</select></label><label>回填发展分钟数（立即越限）<input id="ib" type="number" value="25"></label><button class="btn ok" id="ij">注入</button> <button class="btn" id="ic">清除全部</button><div id="ir2" class="small mt"></div>` : '<div class="mute">需 approve:L3 权限（审批人/管理员）</div>'}<div class="mt small"><b>活动故障</b>${sc.active.map(a => `<div>${esc(a.asset_code)} · ${esc(a.scenario)}</div>`).join("") || '<span class="mute"> 无</span>'}</div></div>
+  <div class="card"><h3>边缘节点（规范 5.3 / 6.3）</h3>${e ? `<div class="kv"><div>节点</div><div>${esc(e.node)}</div><div>链路</div><div class="${e.link_up ? "ok" : "crit"}">${e.link_up ? "在线" : "断开（本地缓存中）"}</div><div>待上传</div><div>${e.pending} 行</div><div>缓存时长</div><div>${e.cache_span_hours} h（保留 ≥ ${e.cache_hours}h）</div></div>${can ? `<div class="mt"><button class="btn danger" id="ld">模拟海缆断链</button> <button class="btn ok" id="lu">恢复链路（自动续传）</button></div>` : ""}` : '<div class="mute">仿真器未启用</div>'}
   <h3 class="mt">双时序库</h3><div class="kv"><div>实时库</div><div>${s.realtime_rows?.toLocaleString()} 行（保留 ${s.retention_hours / 24} 天）</div><div>历史库</div><div>${s.history_rows?.toLocaleString()} 行（1 分钟聚合归档）</div><div>边缘批次</div><div>${s.edge_batches}（校验和 + 幂等）</div></div></div></div>`;
   if (can) {
-    $("#ij").onclick = async () => { try { const r = await post("/sim/inject", { asset: $("#ia").value, scenario: $("#is").value, ramp_minutes: 15, backfill_minutes: +$("#ib").value }); $("#ir2").innerHTML = `<span class="ok">已注入 ${r.asset} ${r.scenario}，监控周期（≤30s）内将产生告警并自动触发诊断与紧急工单</span>`; } catch (er) { $("#ir2").innerHTML = `<span class="crit">${esc(er.message)}</span>`; } };
+    $("#ij").onclick = async () => { try { const r = await post("/sim/inject", { asset: $("#ia").value, scenario: $("#is").value, ramp_minutes: 15, backfill_minutes: +$("#ib").value }); $("#ir2").innerHTML = `<span class="ok">已注入 ${esc(r.asset)} ${esc(r.scenario)}，监控周期（≤30s）内将产生告警并自动触发诊断与紧急工单</span>`; } catch (er) { $("#ir2").innerHTML = `<span class="crit">${esc(er.message)}</span>`; } };
     $("#ic").onclick = async () => { await post("/sim/clear"); go("sim"); };
     if ($("#ld")) { $("#ld").onclick = async () => { await post("/edge/link", { up: false }); go("sim"); }; $("#lu").onclick = async () => { await post("/edge/link", { up: true }); go("sim"); }; }
   }
@@ -723,8 +809,8 @@ async function boot() {
   try { S.user = await api("/auth/me"); } catch (e) { S.token = null; }
   if (!S.token) { $("#login").classList.remove("hidden"); $("#app").classList.add("hidden"); return; }
   $("#login").classList.add("hidden"); $("#app").classList.remove("hidden");
-  $("#who").innerHTML = `${esc(S.user.display_name)}<br><span class="tag pri">${esc(S.user.role_label)}</span><br><span class="small">风场：${S.user.farms.join(",")}</span>`;
-  S.farms = await api("/farms"); $("#farmSel").innerHTML = S.farms.map(f => `<option value="${f.code}">${f.code} ${esc(f.name)}</option>`).join(""); S.farm = S.farms[0]?.code;
+  $("#who").innerHTML = `${esc(S.user.display_name)}<br><span class="tag pri">${esc(S.user.role_label)}</span><br><span class="small">风场：${esc(S.user.farms.join(","))}</span>`;
+  S.farms = await api("/farms"); $("#farmSel").innerHTML = S.farms.map(f => `<option value="${esc(f.code)}">${esc(f.code)} ${esc(f.name)}</option>`).join(""); S.farm = S.farms[0]?.code;
   $("#farmSel").onchange = e => { S.farm = e.target.value; refreshTop(); go(S.view); };
   buildNav(); go("chat"); refreshTop(); setInterval(refreshTop, 20000); connectWS();
 }

@@ -94,7 +94,7 @@ OffshoreWindOnMAgent/
 | `test_rdf.py` | RDF 导出、SHACL 校验、形状说明、扰动与自定义 Turtle 校验 | PostgreSQL、rdflib、pyshacl（未安装则跳过） |
 | `test_guardrails.py` | 规则清单、输入拦截（含倒装语序的提示词套取）、输出改写（执行声明/脱敏）、风险分级、护栏 API | PostgreSQL（TestClient，无需启动服务） |
 | `test_e2e_api.py` | API 端到端 | 运行中的服务、PostgreSQL、DeepSeek |
-| `frontend_smoke.js` | 前端全部视图冒烟，含「本体能力」10 个标签页 | 运行中的服务、Node |
+| `frontend_smoke.js` | 前端全部视图冒烟，含「本体能力」11 个标签页 | 运行中的服务、Node |
 | `demo_walkthrough.py` | 分角色演示自检 | 运行中的服务 |
 
 
@@ -118,9 +118,10 @@ OffshoreWindOnMAgent/
 - 外部系统对齐映射、PROV-O 血缘导出、本体版本生命周期；**结构指纹覆盖 `ontology.py` 与两份 TTL，只改 TTL 也会被检出并点名文件**
 - 工单频次平滑折算进原因先验
 - 图谱写入幂等：应用层合并 props + 数据库部分唯一索引兜底；死节点扫描（`python3 manage.py orphans`）
+- **推理可观测**：规则一致性检查（阈值重叠且等级不同会让 `rule_eval` 结论取决于遍历顺序）、先验平滑（专家先验 × 工单频次）、数据质量四维（完整性/一致性/时效性/血缘）、三路召回对照与 Faithfulness 忠实度探针——都在「推理与质量」页，每项给分子分母
 - RDF / SHACL 示范：把知识层导出为 RDF，用 SHACL 形状校验整张图，可在前端页面或命令行（`python3 manage.py rdf validate`）运行，仅供示范，不参与运行时
 
-以上能力在前端左侧导航「🧬 本体能力」中以 **10 个标签页**展示（含「存储与查询」与 RDF / SHACL 示范页），接口在 `/api/v1/ontology/*`。
+以上能力在前端左侧导航「🧬 本体能力」中以 **11 个标签页**展示（含「设计模式」「推理与质量」「存储与查询」与 RDF / SHACL 示范页），接口在 `/api/v1/ontology/*`。
 
 其中「存储与查询」页对应 D05：展示两张表的存储形态与索引、四种 SPARQL 查询形式（SELECT / ASK / CONSTRUCT / DESCRIBE）在离线图上的真实返回、`OPTIONAL` 与 `INNER JOIN` 的差别（哪些原因会被整条丢掉）、以及离线示范本体与运行时导出的谓词对照——两套 IRI 只有 2 个谓词碰巧同名，**按 RDF 语义不可直接合并**。
 

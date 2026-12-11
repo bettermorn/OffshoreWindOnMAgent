@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from .. import cq, db, ontology as ont, security
 from ..agents import nlu
-from ..services import kg, ontology_gov as gov, patterns_view, resources, storage_view
+from ..services import kg, ontology_gov as gov, patterns_view, reasoning_view, resources, storage_view
 from ..tools import defs  # noqa: F401  触发工具注册
 from ..tools.registry import PermissionDenied, registry
 
@@ -133,6 +133,47 @@ def kg_health(p: security.Principal = Depends(current)):
     rows = kg.orphan_entities(limit=500)
     return J({"orphans": rows, "orphan_count": len(rows),
               "total": db.scalar("SELECT count(*) FROM kg_entities WHERE status<>'deprecated'")})
+
+
+# ------------------------------------------------------------------ 10 推理与质量（D06 + D08）
+@router.get("/rule-conflicts")
+def rule_conflicts(p: security.Principal = Depends(current)):
+    """规则一致性检查：同一传感器上不同规则的阈值区间重叠。
+
+    文章点名"阈值规则这一块没有任何一致性检查"。重叠本身不一定是错，
+    真正的风险是**重叠区间的等级不同**——此时 rule_eval 返回两个等级，取哪个取决于遍历顺序。
+    """
+    return J(reasoning_view.rule_conflicts())
+
+
+@router.get("/rule-probe")
+def rule_probe(value: float, sensor: str = "gearbox_oil_temp", p: security.Principal = Depends(current)):
+    """给一个读数，看它同时命中哪些规则。"""
+    return J(reasoning_view.probe_value(value, sensor))
+
+
+@router.get("/prior-smoothing")
+def prior_smoothing(fault_key: str = "GearboxOilTempHigh", p: security.Principal = Depends(current)):
+    """先验平滑：prior_base（专家）× freq（工单）→ prior。"""
+    return J(reasoning_view.prior_smoothing(fault_key))
+
+
+@router.get("/data-quality")
+def data_quality(p: security.Principal = Depends(current)):
+    """SDQ 三维 + 血缘可追溯：完整性 / 一致性 / 时效性 / 来源。"""
+    return J(reasoning_view.data_quality())
+
+
+@router.get("/recall-compare")
+def recall_compare(query: str = "齿轮箱油温过高怎么处理", p: security.Principal = Depends(current)):
+    """三路召回对照：纯向量 / 纯 BM25 / RRF 融合。"""
+    return J(reasoning_view.recall_compare(query))
+
+
+@router.get("/faithfulness")
+def faithfulness(task_id: str, p: security.Principal = Depends(current)):
+    """Faithfulness 探针：答案逐句核对是否有来源依据。"""
+    return J(reasoning_view.faithfulness(task_id))
 
 
 # ------------------------------------------------------------------ 9 设计模式（docs/本体应用.md 6.3）

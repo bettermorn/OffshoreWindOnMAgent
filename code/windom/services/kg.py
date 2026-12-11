@@ -447,6 +447,12 @@ def descendants(root_key: str, types: Optional[list[str]] = None, min_alarm_leve
         return []
     when = as_of or dt.datetime.now(_UTC)
     st = "('active')" if as_of is None else "('active','deprecated')"
+    # 类型过滤必须下推到 SQL：先 LIMIT 再在 Python 里筛，会让「风场 → 只看部件」
+    # 只拿到前 2000 个后代里的部件（实测 EH-01 只剩 3 个，而实际有 703 个）。
+    type_sql, type_params = "", ()
+    if types:
+        type_sql = " AND e.type = ANY(%s)"
+        type_params = (list(types),)
     rows = db.q("""WITH RECURSIVE tree(id, depth) AS (
                        SELECT %s::int, 0
                        UNION
@@ -456,10 +462,9 @@ def descendants(root_key: str, types: Optional[list[str]] = None, min_alarm_leve
                          AND t.depth < 8)
                    SELECT e.id, e.type, e.key, e.name, e.props, min(tree.depth) depth
                    FROM tree JOIN kg_entities e ON e.id = tree.id
-                   WHERE tree.id <> %s AND e.status <> 'deprecated'
-                   GROUP BY e.id ORDER BY depth, e.key LIMIT %s""", (root["id"], when, when, root["id"], limit))
-    if types:
-        rows = [r for r in rows if r["type"] in types]
+                   WHERE tree.id <> %s AND e.status <> 'deprecated'""" + type_sql + """
+                   GROUP BY e.id ORDER BY depth, e.key LIMIT %s""",
+                (root["id"], when, when, root["id"], *type_params, limit))
     if min_alarm_level:
         keys = [r["key"] for r in rows]
         hot = {(a["comp_code"] or a["asset_code"]): a["level"] for a in db.q(

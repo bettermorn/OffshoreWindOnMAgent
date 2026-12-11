@@ -103,3 +103,31 @@ def test_safety_check_prefers_graph_limits():
     assert r["limits_source"] == {"climb": "graph"}
     assert r["required_permits"] == ["climb"]
     assert resources.safety_check(1, ["no_such"], w, {}, [])["limits_source"] == {}
+
+
+# ------------------------------------------------------------------ 设计模式总览接口
+def test_patterns_overview_has_four_patterns_with_live_data():
+    """四个设计模式都取自代码里的实际实现，每个都要带实时验证数据与"能答/答不了"。"""
+    from windom.services import patterns_view as pv
+    r = pv.patterns()
+    assert [p["id"] for p in r["patterns"]] == ["part_whole", "event_time", "role_participant", "env_constraint"]
+    assert r["transitive"] == ["contains"]
+    for p in r["patterns"]:
+        assert p["question"] and p["model"] and p["why"] and p["code"], f"{p['name']} 缺说明"
+        assert p["data"]["can"] and p["data"]["cannot"], f"{p['name']} 缺能力边界"
+    by = {p["id"]: p["data"] for p in r["patterns"]}
+    assert by["part_whole"]["components"] > 100, "风场级部件数不应被 LIMIT 截断成个位数"
+    assert by["event_time"]["events"] > 0
+    assert by["role_participant"]["required"] and by["role_participant"]["expired"]
+    assert {b["work_type"] for b in by["env_constraint"]["blocked"]} == {"climb", "offshore"}
+
+
+def test_descendants_type_filter_pushed_into_sql():
+    """回归：类型过滤必须下推，否则「风场 → 只看部件」会被先 LIMIT 后筛选截断。"""
+    allx = kg.descendants("EH-01", limit=2000)
+    comps = kg.descendants("EH-01", types=["Component"], limit=2000)
+    assert len(comps) < len(allx)
+    assert len(comps) > 500, f"EH-01 实际有 703 个部件，只拿到 {len(comps)} 个说明过滤顺序有问题"
+    assert all(c["type"] == "Component" for c in comps)
+    # 子集关系：按类型筛选的结果应包含于全量结果
+    assert {c["key"] for c in comps} <= {c["key"] for c in allx}

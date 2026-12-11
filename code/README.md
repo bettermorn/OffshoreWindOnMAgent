@@ -52,6 +52,7 @@ code/
 │   ├── agents/                      # 总控 Agent + 7 个专业 Agent（六层内部结构）
 │   ├── edge/                        # 边缘节点(72h 缓存/断链续传/校验和幂等) + SCADA 仿真器
 │   ├── jobs.py                      # 后台作业（Temporal 的单机等价实现）
+│   ├── services/patterns_view.py    # 四个本体设计模式的"问题→建模→代码→实时验证"
 │   ├── services/storage_view.py     # D05 存储查询与映射：四种查询形式、OPTIONAL 语义、两套 IRI、映射覆盖率
 │   └── api/                         # FastAPI: REST + SSE + WebSocket（app.py）；本体接口（ontology_api.py）；护栏接口（guardrails_api.py）
 ├── web/                             # 单页前端（无需构建）
@@ -254,7 +255,7 @@ code/
   - 血缘：`export_prov()` 把来源、抽取模型、审核人映射为 PROV-O（JSON-LD）。
   - 版本：表 `ontology_versions`，生命周期为 草稿、评审、生效、废弃，评审人不能是提案人；`drift()` 比对 `ontology.py` 当前内容与生效版本快照。
   - 说明：`seed_default_mappings()` 目前需手动调用（也可在前端「本体能力 → 对齐·血缘·版本」点「写入默认映射」），尚未接入初始化。
-- **前端与 API**：左侧导航「🧬 本体能力」把以上能力做成 9 个标签页（能力问句、类型约束、作业限值、资质有效期、部件树与时间线、对齐·血缘·版本、工具类型与路由、存储与查询、RDF / SHACL 示范）。接口在 `/api/v1/ontology/*`（实现见 `windom/api/ontology_api.py`），登录即可只读访问；涉及具体资产的查询按风场做 ABAC 校验；同步入图、写入默认映射、本体版本的提案/评审等写操作需 `approve:L3` 权限，且提案人不能评审自己的版本。
+- **前端与 API**：左侧导航「🧬 本体能力」把以上能力做成 10 个标签页（能力问句、类型约束、**设计模式**、作业限值、资质有效期、部件树与时间线、对齐·血缘·版本、工具类型与路由、存储与查询、RDF / SHACL 示范）。接口在 `/api/v1/ontology/*`（实现见 `windom/api/ontology_api.py`），登录即可只读访问；涉及具体资产的查询按风场做 ABAC 校验；同步入图、写入默认映射、本体版本的提案/评审等写操作需 `approve:L3` 权限，且提案人不能评审自己的版本。
 - **`D05到D10` 那批改动的界面落点**：作业限值页显示每条的来源（图谱/常量回落）与「约束了哪些动作」，判定结果标出依据来自图；版本页在 `drift()` 为真时点出**具体哪份文件变了**；「对齐·血缘·版本」页新增「图谱健康 · 死节点」块；对话流把软白名单的越界调用显示为「⚠ 越界 · 调用了 X，但路由只给了 …（未拦截）」。没有界面的只有 `kg_relations` 的唯一索引（数据库约束，本就无 UI）与评测脚本。
 
 | 接口 | 用途 |
@@ -382,7 +383,7 @@ python3 manage.py orphans                               # 死节点扫描（D09�
 python3 docs/oa/eval/run_eval.py --mode all              # 评测：本体 + 护栏 + 智能体（需先起服务）
 python3 manage.py serve &                               # 另开终端
 python3 -m pytest tests/test_e2e_api.py -q              # 19 项端到端（真实 PostgreSQL + DeepSeek）
-node tests/frontend_smoke.js                            # 前端全部视图冒烟（含本体能力 9 个标签页）
+node tests/frontend_smoke.js                            # 前端全部视图冒烟（含本体能力 10 个标签页）
 ```
 
 ## 注意事项

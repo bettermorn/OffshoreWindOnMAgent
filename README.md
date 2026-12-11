@@ -94,7 +94,7 @@ OffshoreWindOnMAgent/
 | `test_rdf.py` | RDF 导出、SHACL 校验、形状说明、扰动与自定义 Turtle 校验 | PostgreSQL、rdflib、pyshacl（未安装则跳过） |
 | `test_guardrails.py` | 规则清单、输入拦截（含倒装语序的提示词套取）、输出改写（执行声明/脱敏）、风险分级、护栏 API | PostgreSQL（TestClient，无需启动服务） |
 | `test_e2e_api.py` | API 端到端 | 运行中的服务、PostgreSQL、DeepSeek |
-| `frontend_smoke.js` | 前端全部视图冒烟，含「本体能力」9 个标签页 | 运行中的服务、Node |
+| `frontend_smoke.js` | 前端全部视图冒烟，含「本体能力」10 个标签页 | 运行中的服务、Node |
 | `demo_walkthrough.py` | 分角色演示自检 | 运行中的服务 |
 
 
@@ -113,14 +113,14 @@ OffshoreWindOnMAgent/
 
 - 关系起点与终点类型的声明式校验，写入图谱时拦截违规
 - 能力问句（CQ）清单及覆盖率回归测试
-- 部分—整体、事件—时间、角色—参与者三个设计模式（含资质有效期）；环境限值（第四类）已入图
+- 四个设计模式：部分—整体（可传递递归）、事件—时间、角色—参与者（资质带有效期）、环境约束（限值入图）；前端「设计模式」页把每个模式讲成「问题 → 建模 → 代码 → 实时验证」，并标出「能答 / 答不了」
 - 工具参数的本体类型标注与本体路由（路由结果接成软白名单，越界调用可观测）
 - 外部系统对齐映射、PROV-O 血缘导出、本体版本生命周期；**结构指纹覆盖 `ontology.py` 与两份 TTL，只改 TTL 也会被检出并点名文件**
 - 工单频次平滑折算进原因先验
 - 图谱写入幂等：应用层合并 props + 数据库部分唯一索引兜底；死节点扫描（`python3 manage.py orphans`）
 - RDF / SHACL 示范：把知识层导出为 RDF，用 SHACL 形状校验整张图，可在前端页面或命令行（`python3 manage.py rdf validate`）运行，仅供示范，不参与运行时
 
-以上能力在前端左侧导航「🧬 本体能力」中以 **9 个标签页**展示（含「存储与查询」与 RDF / SHACL 示范页），接口在 `/api/v1/ontology/*`。
+以上能力在前端左侧导航「🧬 本体能力」中以 **10 个标签页**展示（含「存储与查询」与 RDF / SHACL 示范页），接口在 `/api/v1/ontology/*`。
 
 其中「存储与查询」页对应 D05：展示两张表的存储形态与索引、四种 SPARQL 查询形式（SELECT / ASK / CONSTRUCT / DESCRIBE）在离线图上的真实返回、`OPTIONAL` 与 `INNER JOIN` 的差别（哪些原因会被整条丢掉）、以及离线示范本体与运行时导出的谓词对照——两套 IRI 只有 2 个谓词碰巧同名，**按 RDF 语义不可直接合并**。
 

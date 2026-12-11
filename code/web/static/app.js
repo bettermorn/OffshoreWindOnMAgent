@@ -237,7 +237,7 @@ VIEWS.kg = async el => {
 };
 
 /* ---------------- 视图: 本体能力 ---------------- */
-const ONTO_TABS = [["cq", "能力问句"], ["schema", "类型约束"], ["safety", "作业限值"], ["qual", "资质有效期"], ["tree", "部件树与时间线"], ["gov", "对齐·血缘·版本"], ["tools", "工具类型与路由"], ["store", "存储与查询"], ["rdf", "RDF / SHACL（示范）"]];
+const ONTO_TABS = [["cq", "能力问句"], ["schema", "类型约束"], ["patterns", "设计模式"], ["safety", "作业限值"], ["qual", "资质有效期"], ["tree", "部件树与时间线"], ["gov", "对齐·血缘·版本"], ["tools", "工具类型与路由"], ["store", "存储与查询"], ["rdf", "RDF / SHACL（示范）"]];
 const okTag = (ok, y = "通过", n = "不通过") => `<span class="tag ${ok ? "ok" : "crit"}">${ok ? y : n}</span>`;
 const isL3 = () => S.user.perms.some(p => ["*", "approve:L3"].includes(p));
 VIEWS.onto = async (el, tab) => {
@@ -366,6 +366,73 @@ ONTO.tools = async b => {
 const shortIri = s => String(s || "").replace("urn:windom:data/", "").replace("urn:windom:ontology#", "wind:");
 const shaclRows = vs => vs.length ? `<table><tr><th>约束</th><th>节点</th><th>提示</th></tr>${vs.map(v => `<tr><td><span class="tag crit">${esc((v.component || "").replace("ConstraintComponent", ""))}</span></td><td class="small">${esc(shortIri(v.focus))}</td><td class="small">${esc(v.message || "")}</td></tr>`).join("")}</table>` : '<div class="small ok">无违规</div>';
 /* ---------------- 视图: 存储与查询（D05） ---------------- */
+/* ---------------- 视图: 设计模式 ---------------- */
+ONTO.patterns = async b => {
+  const [d, st] = await Promise.all([api("/ontology/patterns"), api("/ontology/schema")]);
+  const R = st.relations || [];
+  const relOf = k => R.find(r => r.rel === k) || {};
+  const md = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>");
+  const card = (p, body) => `<div class="card mb"><h3>${esc(p.name)}<span class="r"><code>${esc(p.rel)}</code></span></h3>
+    <div class="small mute mb">${esc(p.question)}</div>
+    <div class="grid g2"><div>
+      <div class="small"><b>怎么建模</b><div class="mt">${md(p.model)}</div></div>
+      <div class="small mt"><b>为什么这样建模</b><div>${esc(p.why)}</div></div>
+      <div class="small mt"><b>代码位置</b><div class="mute">${md(p.code)}</div></div>
+    </div><div>${body}</div></div></div>`;
+  const cc = (p, body) => `<div class="grid g2">${body}</div>
+    <div class="mt small"><span class="tag ok">能答</span> ${p.data.can.map(x => esc(x)).join("；")}</div>
+    <div class="small mt"><span class="tag crit">答不了</span> ${p.data.cannot.map(x => esc(x)).join("；")}</div>`;
+
+  const P = Object.fromEntries(d.patterns.map(p => [p.id, p]));
+  // 1 部分—整体
+  const pw = P.part_whole.data, pr = relOf("contains");
+  const bodyPW = card(P.part_whole, cc(P.part_whole, `<div>
+      <div class="small"><b>实时验证</b>：以 <code>${esc(pw.root)}</code> 为根，沿 <code>contains</code> 递归</div>
+      <table class="mt"><tr><th>层</th><th>实体</th></tr>${pw.by_depth.map(x => `<tr><td>第 ${x.depth} 层</td><td>${x.n} 个</td></tr>`).join("")}</table>
+      <div class="small mt">其中部件 <b>${pw.components}</b> 个${pw.truncated ? ' <span class="tag warn">已达显示上限，实际更多</span>' : ""}；全部后代 ${pw.total_descendants} 个，类型分布：${pw.by_type.map(t => `${esc(t.type)} ${t.n}`).join("、")}</div>
+    </div><div>
+      <div class="small"><b>关系声明</b>：起点 ${(pr.src || []).map(t => `<span class="tag">${esc(t)}</span>`).join("")} → 终点 ${(pr.dst || []).map(t => `<span class="tag">${esc(t)}</span>`).join("")}${pr.transitive ? ' <span class="tag pri">可传递</span>' : ""}</div>
+      <div class="small mt"><b>带二级及以上告警的部件</b>：${pw.hot_components.length ? pw.hot_components.map(h => `<span class="tag crit">${esc(h.key)}</span>`).join(" ") : '<span class="mute">当前无（可先跑第三幕制造一个故障）</span>'}</div>
+      <div class="small mute mt">可传递关系：${d.transitive.map(t => `<code>${esc(t)}</code>`).join("、")}——只有声明为可传递的才允许递归下钻。</div>
+    </div>`));
+
+  // 2 事件—时间
+  const et = P.event_time.data;
+  const bodyET = card(P.event_time, cc(P.event_time, `<div>
+      <div class="small"><b>实时验证</b>：<code>${esc(et.asset)}</code> 近 ${et.days} 天共 <b>${et.events}</b> 条事件</div>
+      <div class="mt">${et.by_kind.map(k => `<span class="tag ${k.kind === "alarm" ? "warn" : "pri"}">${k.kind === "alarm" ? "告警" : "工单"} ${k.n}</span>`).join(" ")}</div>
+    </div><div><div class="small"><b>最近事件（新的在前）</b></div>
+      <div class="timeline mt">${et.recent.map(e => `<div class="it"><span class="tag ${e.kind === "alarm" ? "warn" : "pri"}">${e.kind === "alarm" ? "告警" : "工单"}</span> <b class="small">${esc(e.name)}</b> <span class="mute small">${tm(e.occurred_at)}</span></div>`).join("") || '<div class="mute small">无事件，可点「同步事件入图」</div>'}</div>
+    </div>`));
+
+  // 3 角色—参与者
+  const rp = P.role_participant.data;
+  const bodyRP = card(P.role_participant, cc(P.role_participant, `<div>
+      <div class="small"><b>措施</b> <code>${esc(rp.action)}</code> 需要资质：${rp.required.map(q => `<span class="tag">${esc(q)}</span>`).join("") || '<span class="mute">未声明</span>'}</div>
+      <table class="mt"><tr><th>可执行的人</th><th>角色</th><th>证书到期</th></tr>${rp.people.map(x => `<tr><td>${esc(x.code)}</td><td class="small">${esc(x.role || "")}</td><td class="small">${x.expires ? tm(x.expires) : "—"}</td></tr>`).join("") || '<tr><td colspan="3" class="mute">无人满足</td></tr>'}</table>
+    </div><div>
+      <div class="small"><b>资质</b> <code>${esc(rp.qual)}</code>：有效 ${rp.valid} 人，已过期 ${rp.expired.length} 人</div>
+      <table class="mt"><tr><th>已过期</th><th>到期日</th></tr>${rp.expired_detail.map(x => `<tr><td>${esc(x.code)}</td><td class="small crit">${x.expires ? tm(x.expires) : "—"}</td></tr>`).join("") || '<tr><td colspan="2" class="mute">无</td></tr>'}</table>
+      <div class="small mute mt">证书到期日不是人的属性，而是 <code>holds_qual</code> 边的 <code>valid_to</code>——这样才能回答“那天谁有效”。</div>
+    </div>`));
+
+  // 4 环境约束
+  const ec = P.env_constraint.data;
+  const bodyEC = card(P.env_constraint, cc(P.env_constraint, `<div>
+      <div class="small"><b>实时验证</b>：浪高 <b>${ec.wave}</b> 米时</div>
+      ${ec.blocked.length ? ec.blocked.map(x => `<div class="ref mt"><span class="tag crit">禁止 ${esc(x.work_type)}</span> <b>${esc(x.rule_id)}</b><div class="small">${x.exceeded.map(e => esc(e)).join("；")}，阻断 ${x.blocked_actions.length} 个动作</div></div>`).join("") : '<div class="small ok mt">无作业被阻断</div>'}
+    </div><div>
+      <table><tr><th>作业</th><th>浪高≤</th><th>风速≤</th><th>约束动作</th></tr>${ec.limits.map(x => `<tr><td>${esc(x.work)}</td><td>${x.max_wave} m</td><td>${x.max_wind} m/s</td><td class="small">${x.actions} <span class="tag ok">图</span></td></tr>`).join("")}</table>
+      <div class="small mute mt">限值存在 <code>Env</code> 节点的 props 里，<code>constrains</code> 边指向被约束的 <code>Action</code>——所以既能判“能不能干”，也能答“这条限值管着什么”。</div>
+    </div>`));
+
+  b.innerHTML = `<div class="card mb"><h3>本体设计模式<span class="r">问题 → 建模 → 代码 → 实时验证</span></h3>
+    <div class="small">设计模式不是文档里的分类，而是<b>某个具体查询需要怎么写才成立</b>。下面四个都取自代码里的实际实现，每条附一张实时数据表——数据来自当前库，不是示意图。
+    ${esc(d.generated_at.slice(0, 19).replace("T", " "))} 生成。</div>
+    <div class="small mute mt">判断一个模式是否真的落地，看两件事：关系是否在 <code>RELATION_SPEC</code> 里声明了起点/终点类型，以及是否有对应查询函数能从图里答出来。四个模式对应的函数依次是 <code>descendants</code>、<code>timeline</code>、<code>who_can_perform</code>、<code>blocked_by_env</code>。</div></div>
+    ${bodyPW}${bodyET}${bodyRP}${bodyEC}`;
+};
+
 ONTO.store = async b => {
   const [s, q, j, v, mc] = await Promise.all([
     api("/ontology/storage"), api("/ontology/query-forms"), api("/ontology/join-semantics"),

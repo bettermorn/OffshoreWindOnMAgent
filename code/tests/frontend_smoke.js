@@ -51,7 +51,7 @@ process.on("unhandledRejection", e => errors.push("unhandledRejection: " + (e &&
   try { await A.assetModal("WT-023"); console.log("✓ assetModal"); } catch (e) { errors.push("assetModal: " + e.stack); }
   try { const t = await A.api("/agent/tasks?limit=1"); if (t[0]) { await A.traceModal(t[0].id); console.log("✓ traceModal"); } } catch (e) { errors.push("traceModal: " + e.stack); }
   // 本体能力：逐个标签页渲染并检查内容
-  const expect = { cq: "覆盖率", schema: "关系声明", safety: "作业限值", qual: "证书到期", tree: "部分—整体", gov: "本体版本", tools: "本体路由", store: "四种查询形式", rdf: "SHACL 形状" };
+  const expect = { cq: "覆盖率", schema: "关系声明", safety: "作业限值", qual: "证书到期", tree: "部分—整体", gov: "本体版本", tools: "本体路由", patterns: "部分—整体", store: "四种查询形式", rdf: "SHACL 形状" };
   for (const [tab] of A.ONTO_TABS) {
     try { const box = makeEl(); const own = {}; box.querySelectorAll = () => [];
       box.querySelector = sel => { if (!own[sel]) { own[sel] = makeEl(); own[sel].click = () => own[sel].onclick && own[sel].onclick(); own[sel].value = sel === "#qq" ? "climb" : sel === "#qa" ? "RefillTrOil" : sel === "#cs" ? "Cause" : sel === "#cr" ? "possible_cause" : sel === "#cd" ? "Cause" : sel === "#sw" ? "1.8" : sel === "#sd" ? "8" : sel === "#sv" ? "5" : sel === "#tr" ? "WT-023" : sel === "#tt" ? "Component" : sel === "#rt" ? "WT-023 齿轮箱温高" : ""; } return own[sel]; };

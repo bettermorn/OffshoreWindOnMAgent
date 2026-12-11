@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from .. import cq, db, ontology as ont, security
 from ..agents import nlu
-from ..services import kg, ontology_gov as gov, resources, storage_view
+from ..services import kg, ontology_gov as gov, patterns_view, resources, storage_view
 from ..tools import defs  # noqa: F401  触发工具注册
 from ..tools.registry import PermissionDenied, registry
 
@@ -135,7 +135,17 @@ def kg_health(p: security.Principal = Depends(current)):
               "total": db.scalar("SELECT count(*) FROM kg_entities WHERE status<>'deprecated'")})
 
 
-# ------------------------------------------------------------------ 9 D05 存储查询与映射
+# ------------------------------------------------------------------ 9 设计模式（docs/本体应用.md 6.3）
+@router.get("/patterns")
+def patterns(asset: str = "EH-01", wave: float = 1.8, p: security.Principal = Depends(current)):
+    """四个设计模式：问题 → 建模 → 代码位置 → 实时验证数据。
+
+    部分—整体、事件—时间、角色—参与者、环境约束。第四个是本轮新迁入图的（限值从常量变数据）。
+    """
+    return J(patterns_view.patterns(asset, wave))
+
+
+# ------------------------------------------------------------------ 9b D05 存储查询与映射
 # 对应 D05_重写_存储查询与映射.md：存储形态、四种查询形式、OPTIONAL 语义、两套 IRI、映射覆盖率。
 @router.get("/storage")
 def storage_overview(p: security.Principal = Depends(current)):

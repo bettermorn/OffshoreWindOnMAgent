@@ -14,6 +14,209 @@ from ..tools.registry import PermissionDenied, ToolError
 from .base import BaseAgent
 
 
+# ======================================================================= 本体模式检索
+def pattern_evidence(question: str, asset: Optional[str] = None, comp: Optional[str] = None,
+                     fault_key: Optional[str] = None) -> list[dict]:
+    """四个本体设计模式的问答取证：把 `patterns_view` 里能答的问题，变成问答工作台也能答的。
+
+    为什么要单独一条路径：`answer_context()` 只做文档检索 + 实体检索，
+    而"这个风场有哪些部件""谁有资质执行某项措施"这类问题的答案在图里、不在文档里。
+    设计模式页能答、问答答不了，是同一套能力的两副面孔——这个函数补上那张脸。
+
+    每条证据都带 `pattern` 标记，前端据此显示"这一条来自哪个设计模式"。
+    """
+    ev: list[dict] = []
+    q = question or ""
+
+    # 1) 部分—整体：问某个风场/风机下面有什么
+    root = asset or next((a for a in _asset_mentions(q)), None)
+    if root and any(w in q for w in ("部件", "组成", "下面", "下属", "包含", "结构", "哪些设备", "子树")):
+        # 计数要精确，不能拿"取回多少条"当总数——LIMIT 会把它截断成上限值
+        by_type = _count_descendants(root)
+        items = kg.descendants(root, limit=200)      # 只取样本用于列举
+        if by_type:
+            total = sum(by_type.values())
+            comp_n = by_type.get("Component", 0)
+            sample = [x for x in items if x["type"] == "Component"][:12]
+            ev.append({
+                "type": "kg", "pattern": "part_whole", "id": f"kg:{root}:descendants",
+                "title": f"图谱·部分—整体：{root} 的组成",
+                "detail": f"共 {total} 个后代节点（" + "、".join(f"{k} {v}" for k, v in sorted(by_type.items(), key=lambda kv: -kv[1])) + "）；"
+                          f"其中部件 {comp_n} 个" + ("，例如：" + "、".join(f"{x['key']}({x['name']})" for x in sample) if sample else ""),
+                "meta": {"root": root, "total": total, "components": comp_n, "by_type": by_type},
+            })
+        hot = kg.descendants(root, types=["Component"], min_alarm_level=2, limit=50)
+        if hot:
+            ev.append({"type": "kg", "pattern": "part_whole", "id": f"kg:{root}:hot",
+                       "title": f"图谱·部分—整体：{root} 下带二级及以上告警的部件",
+                       "detail": "、".join(f"{h['key']}({h['alarm_level']} 级)" for h in hot[:10])})
+
+    # 2) 事件—时间：问某台设备过去发生过什么
+    if root and any(w in q for w in ("发生", "事件", "时间线", "告警记录", "历史", "复盘", "过去")):
+        days = 365 if any(w in q for w in ("一年", "近一年", "过去一年", "全年")) else 90
+        items = kg.timeline(root, days, limit=40)
+        if items:
+            kinds: dict[str, int] = {}
+            for e in items:
+                k = (e.get("props") or {}).get("kind") or "event"
+                kinds[k] = kinds.get(k, 0) + 1
+            ev.append({
+                "type": "kg", "pattern": "event_time", "id": f"kg:{root}:timeline",
+                "title": f"图谱·事件—时间：{root} 近 {days} 天的事件",
+                "detail": f"共 {len(items)} 条（" + "、".join(f"{'告警' if k == 'alarm' else '工单'} {v}" for k, v in kinds.items()) + "），最近的：" +
+                          "；".join(f"{e['name']}（{str(e['occurred_at'])[:10]}）" for e in items[:6]),
+                "meta": {"asset": root, "days": days, "count": len(items), "by_kind": kinds},
+            })
+
+    # 3) 角色—参与者：问谁有资质、证书何时过期
+    if any(w in q for w in ("资质", "资格", "谁有", "谁能", "证书", "持证", "有效期")):
+        act = _find_action(q)
+        if act:
+            r = kg.who_can_perform(act)
+            if r.get("required"):
+                ppl = r.get("people") or []
+                ev.append({
+                    "type": "kg", "pattern": "role_participant", "id": f"kg:action:{act}",
+                    "title": f"图谱·角色—参与者：可执行 {act} 的人",
+                    "detail": f"该措施需要资质 {'、'.join(r['required'])}；满足且证书未过期者 {len(ppl)} 人：" +
+                              "、".join(f"{p['code']}(至 {str(p.get('expires'))[:10]})" for p in ppl[:8]),
+                    "meta": {"action": act, "required": r["required"], "people": [p["code"] for p in ppl]},
+                })
+        for qual in _quals_in(q):
+            qd = kg.qualified_people(qual)
+            exp = qd.get("expired") or []
+            ev.append({
+                "type": "kg", "pattern": "role_participant", "id": f"kg:qual:{qual}",
+                "title": f"图谱·角色—参与者：{qual} 资质持证情况",
+                "detail": f"有效 {len(qd.get('valid') or [])} 人，已过期 {len(exp)} 人" +
+                          ("：" + "、".join(f"{p['code']}(至 {str(p.get('expires'))[:10]})" for p in exp[:6]) if exp else ""),
+                "meta": {"qual": qual, "valid": len(qd.get("valid") or []), "expired": [p["code"] for p in exp]},
+            })
+
+    # 4) 环境约束：问浪高/风速/能见度下能不能作业
+    wave = _number_before(q, ("米", "m", "M"), ("浪高", "波高", "涌浪"))
+    if wave is None:
+        wave = _loose_number(q, ("浪高", "有效波高", "波高"))
+    if wave is not None:
+        blocked = kg.blocked_by_env(wave_height=wave)
+        limits = []
+        for k in ("climb", "offshore", "hv"):
+            lim = kg.env_limits(k) or {}
+            if lim:
+                limits.append(f"{k} 限值 {lim.get('max_wave')}m")
+        if blocked:
+            ev.append({
+                "type": "kg", "pattern": "env_constraint", "id": f"kg:env:wave={wave}",
+                "title": f"图谱·环境约束：浪高 {wave}m 时的阻断判定",
+                "detail": "被禁止的作业：" + "；".join(
+                    f"{b['work_type']}（规则 {b['rule_id']}，{'、'.join(b['exceeded'])}，阻断 {len(b['blocked_actions'])} 个动作）"
+                    for b in blocked) + "。三类作业限值：" + "；".join(limits),
+                "meta": {"wave": wave, "blocked": [b["work_type"] for b in blocked]},
+            })
+        else:
+            ev.append({"type": "kg", "pattern": "env_constraint", "id": f"kg:env:wave={wave}",
+                       "title": f"图谱·环境约束：浪高 {wave}m 时无作业被阻断",
+                       "detail": "三类作业限值：" + "；".join(limits)})
+    wind = _loose_number(q, ("风速",))
+    if wind is not None and not any(e.get("pattern") == "env_constraint" for e in ev):
+        blocked = kg.blocked_by_env(wind_speed=wind)
+        if blocked:
+            ev.append({"type": "kg", "pattern": "env_constraint", "id": f"kg:env:wind={wind}",
+                       "title": f"图谱·环境约束：风速 {wind}m/s 时的阻断判定",
+                       "detail": "；".join(f"{b['work_type']}（{b['rule_id']}，{'、'.join(b['exceeded'])}）" for b in blocked)})
+    return ev
+
+
+def _count_descendants(root_key: str) -> dict[str, int]:
+    """按类型精确统计后代数量。直接数 COUNT，不受 LIMIT 影响。"""
+    rows = db.q("""
+        WITH RECURSIVE tree(id, depth) AS (
+            SELECT (SELECT id FROM kg_entities WHERE key=%s LIMIT 1)::int, 0
+            UNION
+            SELECT r.dst, t.depth + 1 FROM tree t JOIN kg_relations r ON r.src = t.id
+            WHERE r.rel='contains' AND r.status='active' AND t.depth < 8)
+        SELECT e.type, count(DISTINCT e.id) n FROM tree JOIN kg_entities e ON e.id = tree.id
+        WHERE tree.depth > 0 AND e.status <> 'deprecated'
+        GROUP BY e.type ORDER BY n DESC""", (root_key,))
+    return {r["type"]: r["n"] for r in rows}
+
+
+def _asset_mentions(text: str) -> list[str]:
+    """从问题里认出风场/风机编码（EH-01、WT-023 这类），并归一化成库里实际的 key。
+
+    注意不能给正则加 `\\b`：中文紧邻编码时（"EH-01风电场"）词边界不成立，实测会漏。
+    """
+    import re
+    raw = []
+    for m in re.finditer(r"(EH-?\d{1,2}|WT[12]?-?\d{2,3})", text or "", re.I):
+        code = m.group(1).upper()
+        if code not in raw:
+            raw.append(code)
+    if not raw:
+        return []
+    real = {r["key"].upper(): r["key"] for r in db.q(
+        "SELECT key FROM kg_entities WHERE type IN ('WindFarm','Turbine') AND status<>'deprecated'")}
+    out = []
+    for c in raw:
+        if c in real:
+            out.append(real[c])
+        else:
+            # EH-01 与 EH-1、WT-023 与 WT-23 这类写法差异，按数字部分兜一次
+            m = re.match(r"([A-Z]+)-?0*(\d+)$", c)
+            if m:
+                alt = f"{m.group(1)}-{int(m.group(2)):02d}"
+                if alt in real:
+                    out.append(real[alt])
+    return out
+
+
+def _find_action(text: str) -> Optional[str]:
+    """问题里提到的措施（英文键或中文名），用于查"谁能执行"。"""
+    keys = [r["key"] for r in db.q("SELECT key FROM kg_entities WHERE type='Action'")]
+    names = {r["key"]: r["name"] for r in db.q("SELECT key, name FROM kg_entities WHERE type='Action'")}
+    for k in keys:
+        if k.lower() in (text or "").lower():
+            return k
+    for k, n in names.items():
+        if n and n in (text or ""):
+            return k
+    return None
+
+
+def _quals_in(text: str) -> list[str]:
+    hit = []
+    for key, name in (("climb", "登塔"), ("offshore", "出海"), ("hv_electric", "高压")):
+        if name in (text or "") or key in (text or ""):
+            hit.append(key)
+    return hit
+
+
+def _number_before(text: str, units: tuple, near: tuple) -> Optional[float]:
+    """抓「浪高 1.8 米」这类带单位的数值。"""
+    import re
+    unit = "|".join(re.escape(u) for u in units)
+    m = re.search(rf"(\d+(?:\.\d+)?)\s*(?:{unit})", text or "")
+    if m:
+        return float(m.group(1))
+    if any(w in (text or "") for w in near):
+        m2 = re.search(r"(\d+(?:\.\d+)?)", text or "")
+        if m2:
+            return float(m2.group(1))
+    return None
+
+
+def _loose_number(text: str, near: tuple) -> Optional[float]:
+    """关键词附近的数字（没有单位时用）。"""
+    import re
+    for w in near:
+        i = (text or "").find(w)
+        if i >= 0:
+            m = re.search(r"(\d+(?:\.\d+)?)", text[i:])
+            if m:
+                return float(m.group(1))
+    return None
+
+
 # ======================================================================= 检索 Agent
 class RetrievalAgent(BaseAgent):
     name, label = "retrieval", "检索 Agent"
@@ -53,12 +256,16 @@ class RetrievalAgent(BaseAgent):
                             "docs": docs if isinstance(docs, list) else [], "stats": stats if isinstance(stats, list) else [],
                             "evidence": evidence, "reflect": chk})
 
-    def answer_context(self, question: str, asset: Optional[str] = None) -> dict:
+    def answer_context(self, question: str, asset: Optional[str] = None, comp: Optional[str] = None,
+                      fault_key: Optional[str] = None) -> dict:
         self.perceive(question=question[:100], asset=asset)
-        self.plan(["规程/说明书混合检索(仅最新有效版本)", "知识图谱实体检索"])
+        self.plan(["本体设计模式取证(部分—整体/事件—时间/角色—参与者/环境约束)",
+                   "规程/说明书混合检索(仅最新有效版本)", "知识图谱实体检索"])
+        # 先取图谱证据：这些问题的答案在图里，不在文档里（否则问「有哪些部件」只能答"资料未涉及"）
+        kg_ev = pattern_evidence(question, asset=asset, comp=comp, fault_key=fault_key)
         docs = self.try_tool("doc_search", query=question[:290], top_k=5)
         kgs = self.try_tool("kg_query", op="search", entity=question[:40], limit=8) if len(question) < 40 else []
-        ev = []
+        ev = list(kg_ev)
         if isinstance(docs, list):
             for d in docs:
                 ev.append({"type": "doc", "id": f"doc:{d['doc_no']}:{d['section']}", "title": f"《{d['title']}》{d['version']} {d['section'] or ''}节",

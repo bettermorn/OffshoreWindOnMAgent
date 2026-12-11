@@ -21,6 +21,15 @@ INTENT_RULES: list[tuple[str, re.Pattern]] = [
 ]
 DIAG_WORDS = re.compile(r"诊断|分析|告警|报警|异常|故障|处置|处理建议|怎么办|为什么|偏高|过高|超限|温高|振动|压力低|检查|排查|原因|出问题|不正常|怎么了|发烫|过热|欠压|预警|工单")
 QA_WORDS = re.compile(r"规程|依据|要求|标准|规定|流程|作业票|资质|限值|阈值|如何|怎么|什么是|是什么|哪些|步骤|注意|安全|手册|条款")
+# 时间线类问句：问"发生过什么"，走问答（事件—时间设计模式），不走当下诊断
+TIMELINE_WORDS = re.compile(r"(过去|近|最近|历史上|这一年|一年内|半年|时间线).{0,10}(发生|事件|告警|记录|情况|什么|哪些)"
+                            r"|时间线|事件时间线|历史记录|复盘")
+# 出现这些词说明问的是"该怎么办"，仍属诊断
+DIAG_ACTION = re.compile(r"怎么处理|怎么办|如何处置|如何处理|为什么|原因|排查|诊断|建议|要不要")
+# 本体结构/规则类问句：答案在图里，不是当下诊断。命中即走问答。
+ONTOLOGY_Q = re.compile(r"哪些作业|什么作业|被禁止|禁止.{0,6}作业|限值|能不能作业|能否作业|可不可以作业"
+                        r"|哪些部件|哪些设备|组成|下属|包含哪些"
+                        r"|谁有资质|谁可以执行|谁能执行|需要什么资质|证书.{0,4}(过期|到期)")
 
 
 def normalize_asset(m: re.Match) -> str:
@@ -103,6 +112,14 @@ def classify_intent(text: str, has_asset: bool, use_llm: bool = True) -> dict:
             if name == "stats" and has_asset and DIAG_WORDS.search(text) and not re.search(r"多少|几张|统计|数量|有哪些|列表|清单", text):
                 break
             return {"intent": name, "by": "rule", "strength": "strong"}
+    # 「过去一年发生了什么」「历史事件」这类问的是时间线，答案在图里（事件—时间模式），
+    # 不是当下诊断。放在 DIAG_WORDS 之前判，否则「告警」二字会把它抢成 diagnose。
+    # 但只要问的是"怎么处理/为什么"，就仍然是诊断——用 DIAG_ACTION 排除。
+    if TIMELINE_WORDS.search(text) and not DIAG_ACTION.search(text):
+        return {"intent": "qa", "by": "rule", "strength": "strong"}
+    # 「哪些作业被禁止」「有哪些部件」「谁有资质」同样走问答：答案来自图结构与规则，不来自当下诊断。
+    if ONTOLOGY_Q.search(text) and not DIAG_ACTION.search(text):
+        return {"intent": "qa", "by": "rule", "strength": "strong"}
     if has_asset and DIAG_WORDS.search(text):
         return {"intent": "diagnose", "by": "rule", "strength": "strong"}
     if has_asset:

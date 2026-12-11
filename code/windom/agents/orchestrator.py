@@ -241,8 +241,9 @@ class TaskRunner:
     # ================================================================ 工作流：知识问答（L0）
     def flow_qa(self, text: str, payload: dict) -> dict:
         rt = RetrievalAgent(self.ctx)
-        asset = (self.state.get("perception") or {}).get("assets", [None])[0] if (self.state.get("perception") or {}).get("assets") else None
-        r = self.run_agent(rt, "answer_context", text, asset)
+        per = self.state.get("perception") or {}
+        asset = (per.get("assets") or [None])[0]
+        r = self.run_agent(rt, "answer_context", text, asset, per.get("component"), per.get("fault_key"))
         self.add_sources(r["evidence"])
         self.set_status("Reflecting")
         answer, grounded = self.compose_answer(text, r["evidence"])

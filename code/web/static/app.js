@@ -237,7 +237,7 @@ VIEWS.kg = async el => {
 };
 
 /* ---------------- 视图: 本体能力 ---------------- */
-const ONTO_TABS = [["cq", "能力问句"], ["schema", "类型约束"], ["safety", "作业限值"], ["qual", "资质有效期"], ["tree", "部件树与时间线"], ["gov", "对齐·血缘·版本"], ["tools", "工具类型与路由"], ["rdf", "RDF / SHACL（示范）"]];
+const ONTO_TABS = [["cq", "能力问句"], ["schema", "类型约束"], ["safety", "作业限值"], ["qual", "资质有效期"], ["tree", "部件树与时间线"], ["gov", "对齐·血缘·版本"], ["tools", "工具类型与路由"], ["store", "存储与查询"], ["rdf", "RDF / SHACL（示范）"]];
 const okTag = (ok, y = "通过", n = "不通过") => `<span class="tag ${ok ? "ok" : "crit"}">${ok ? y : n}</span>`;
 const isL3 = () => S.user.perms.some(p => ["*", "approve:L3"].includes(p));
 VIEWS.onto = async (el, tab) => {
@@ -365,6 +365,58 @@ ONTO.tools = async b => {
 };
 const shortIri = s => String(s || "").replace("urn:windom:data/", "").replace("urn:windom:ontology#", "wind:");
 const shaclRows = vs => vs.length ? `<table><tr><th>约束</th><th>节点</th><th>提示</th></tr>${vs.map(v => `<tr><td><span class="tag crit">${esc((v.component || "").replace("ConstraintComponent", ""))}</span></td><td class="small">${esc(shortIri(v.focus))}</td><td class="small">${esc(v.message || "")}</td></tr>`).join("")}</table>` : '<div class="small ok">无违规</div>';
+/* ---------------- 视图: 存储与查询（D05） ---------------- */
+ONTO.store = async b => {
+  const [s, q, j, v, mc] = await Promise.all([
+    api("/ontology/storage"), api("/ontology/query-forms"), api("/ontology/join-semantics"),
+    api("/ontology/vocabularies"), api("/ontology/mapping-coverage")]);
+  const VST = { same: ["ok", "同名"], renamed: ["warn", "改名"], data_prop: ["pri", "数据属性"], missing: ["crit", "未对齐"] };
+  b.innerHTML = `<div class="grid g4 mb">
+    <div class="card kpi"><span class="l">图谱规模</span><span class="v">${fmt(s.relations, 0)}</span><span class="s mute">${fmt(s.entities, 0)} 个实体 · ${s.entity_types} 类 · ${s.relation_types} 种关系</span></div>
+    <div class="card kpi"><span class="l">幂等兜底</span><span class="v ${s.unique_guard && !s.duplicate_active_edges ? "ok" : "crit"}">${s.unique_guard ? "已启用" : "缺失"}</span><span class="s mute">部分唯一索引 · 重复有效边 ${s.duplicate_active_edges} 条</span></div>
+    <div class="card kpi"><span class="l">双时态</span><span class="v">${fmt(s.temporal.expired_edges, 0)}</span><span class="s mute">条已失效边仍在库（历史可查，不参与检索）</span></div>
+    <div class="card kpi"><span class="l">映射覆盖率</span><span class="v ${mc.pass ? "ok" : "crit"}">${(mc.coverage * 100).toFixed(1)}%</span><span class="s mute">${mc.total - mc.unmapped.length}/${mc.total} 已映射 · 门禁 ${(mc.threshold * 100).toFixed(0)}%</span></div></div>
+
+  <div class="grid g2 mb"><div class="card"><h3>知识住在哪儿<span class="r">PostgreSQL 两张表，刻意没搬出去</span></h3>
+    <table><tr><th>表</th><th>角色</th><th>条数</th></tr>
+    <tr><td><code>kg_entities</code></td><td class="small">节点：${s.entity_types} 种类型，<code>props</code> 存 JSONB</td><td>${fmt(s.entities, 0)}</td></tr>
+    <tr><td><code>kg_relations</code></td><td class="small">边：${s.relation_types} 种关系，带 <code>valid_from/valid_to/status</code></td><td>${fmt(s.relations, 0)}</td></tr></table>
+    <div class="mt small"><b>索引</b><div class="chips">${s.indexes.map(i => `<span class="chip">${esc(i)}</span>`).join("")}</div></div>
+    <div class="small mute mt">${esc(s.note)} 来源类型：${s.temporal.sources.map(x => `<span class="tag">${esc(x)}</span>`).join(" ")}</div>
+  </div>
+  <div class="card"><h3>四种查询形式<span class="r">同一个图，四种返回值</span></h3>
+    <div class="small mute mb">在离线图（<code>ontology/*.ttl</code>，217 条三元组）上真跑一遍。注意它们返回的不是同一种东西。</div>
+    <table><tr><th>形式</th><th>返回什么</th><th>本次结果</th></tr>
+    <tr><td><code>SELECT</code></td><td class="small">变量绑定表</td><td class="small">${q.select ? `${q.select.count} 行：${q.select.rows.slice(0, 3).map(r => esc(r.label)).join("、")}` : "—"}</td></tr>
+    <tr><td><code>ASK</code></td><td class="small">布尔</td><td class="small">SP-008 是否入库：<b class="${q.ask?.value ? "ok" : "crit"}">${q.ask?.value}</b></td></tr>
+    <tr><td><code>CONSTRUCT</code></td><td class="small">一张新图（物化）</td><td class="small">${q.construct?.triples ?? "—"} 条三元组，如 <code>${esc((q.construct?.sample || [])[0] || "")}</code></td></tr>
+    <tr><td><code>DESCRIBE</code></td><td class="small">某资源的描述图</td><td class="small">${q.describe?.triples ?? "—"} 条，节点 <code>${esc(q.describe?.node || "")}</code>，邻接：${(q.describe?.peers || []).slice(0, 3).map(p => esc(p)).join("、")}</td></tr></table>
+    <div class="small mute mt">${esc(q.note || "")}</div></div></div>
+
+  <div class="card mb"><h3>OPTIONAL 与 INNER JOIN 的差别<span class="r">会让真实原因整条消失</span></h3>
+    <div class="small mb">同一个问题：“${esc(j.fault_name)}有哪些原因，各自用什么措施、要什么备件”，两种写法：</div>
+    <div class="grid g2"><div>
+      <table><tr><th>写法</th><th>返回原因</th><th>结果</th></tr>
+      <tr><td class="small">LEFT（等价 OPTIONAL）</td><td class="small">${j.optional_count} 个</td><td class="small">${j.optional_rows.map(x => esc(x)).join("、")}</td></tr>
+      <tr><td class="small">INNER JOIN</td><td class="small">${j.inner_count} 个</td><td class="small">${j.inner_rows.map(x => esc(x)).join("、")}</td></tr></table>
+      ${j.dropped.length ? `<div class="mt"><span class="tag crit">${j.verdict}</span><div class="small mt">被丢掉的是：<b>${j.dropped.map(x => esc(x)).join("、")}</b>——它们的措施不需要备件。系统不会报错，只是答案少了两行。</div></div>` : `<div class="mt">${okTag(true, "本用例两种写法一致")}</div>`}
+    </div><div><div class="small"><b>项目实际写法：逐层取、允许取空</b></div>
+      <table><tr><th>原因</th><th>措施</th><th>备件</th></tr>${(j.project_style || []).map(c => `<tr><td class="small">${esc(c.cause)}</td><td class="small">${c.actions}</td><td class="small">${c.parts.length ? c.parts.map(p => esc(p)).join("、") : '<span class="mute">无（仍返回）</span>'}</td></tr>`).join("")}</table>
+      <div class="small mute mt">${esc(j.note)}</div></div></div></div>
+
+  <div class="card mb"><h3>两套本体、两套 IRI<span class="r">按 RDF 语义不可合并</span></h3>
+    <div class="small mb">离线示范本体 <code>${esc(v.offline_ns)}</code>（${v.offline_classes} 类 / ${v.offline_objects} 个对象属性）与运行时导出 <code>${esc(v.runtime_ns)}</code>（${v.runtime_classes} 类 / ${v.runtime_objects} 个关系）。</div>
+    <div class="small mb">同名的只有 <b>${v.same.length}</b> 个：${v.same.map(x => `<span class="tag ok">${esc(x)}</span>`).join(" ")}——纯属 <code>_prop()</code> 把 snake_case 机械转成 camelCase 时碰巧撞上。其余全部错开（<span class="tag warn">${v.renamed.length} 个改名</span>）。</div>
+    <table><tr><th>离线谓词</th><th>运行时谓词</th><th>性质</th></tr>${v.rows.map(r => { const t = VST[r.status] || ["", r.status]; return `<tr><td class="small"><code>${esc(r.offline)}</code></td><td class="small">${r.runtime ? `<code>${esc(r.runtime)}</code>` : '<span class="crit">无</span>'}</td><td><span class="tag ${t[0]}">${t[1]}</span></td></tr>`; }).join("")}</table>
+    <div class="mt">${okTag(v.mergeable, "可合并", "不可直接合并")}<div class="small mt">${esc(v.note)}</div></div></div>
+
+  <div class="card"><h3>映射覆盖率<span class="r">指标要长在一条会失败的检查上</span></h3>
+    <div class="small mb">外部系统 <code>${esc(mc.system)}</code>：共 ${mc.total} 个编码，缺口 ${mc.unmapped.length} 个 ${mc.unmapped.map(x => `<span class="tag crit">${esc(x)}</span>`).join(" ")}</div>
+    <div class="mt">${okTag(mc.pass, `覆盖率 ${(mc.coverage * 100).toFixed(1)}%，达标（≥${(mc.threshold * 100).toFixed(0)}%）`, `覆盖率 ${(mc.coverage * 100).toFixed(1)}%，低于 ${(mc.threshold * 100).toFixed(0)}%`)}</div>
+    <div class="small mute mt">覆盖率 =（该外部系统编码总数 − 其中查不到映射的个数）÷ 编码总数。缺口清单来自 <code>gov.unmapped()</code>，取个长度就能接成 CI 门禁。</div>
+    <div class="small mute">${esc(mc.note)}</div></div>`;
+};
+
 ONTO.rdf = async b => {
   const st = await api("/ontology/rdf/status");
   if (!st.ok) { b.innerHTML = `<div class="card"><h3>RDF / SHACL 示范<span class="r">仅供示范</span></h3><div class="crit mb">RDF/SHACL 依赖不可用（rdflib：${st.rdflib || "未安装"}，pyshacl：${st.pyshacl || "未安装"}）。</div><div class="small mute">在服务器上执行：<code>pip install rdflib pyshacl 'pyparsing&gt;=3.1'</code>，然后重启服务。主系统的其它功能不受影响。</div></div>`; return; }

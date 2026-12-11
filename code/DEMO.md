@@ -1,6 +1,6 @@
 # 演示手册
 
-按顺序演示约 31 分钟，覆盖 8 个角色。每一幕写明：**谁操作 → 点哪里 → 填什么 → 应该看到什么 → 说明了什么**。
+按顺序演示约 34 分钟，覆盖 8 个角色。每一幕写明：**谁操作 → 点哪里 → 填什么 → 应该看到什么 → 说明了什么**。
 
 ## 0. 准备
 
@@ -199,9 +199,9 @@
 
 ---
 
-## 第八幕：本体能力 —— 约束、能力问句、资质与事件（约 6 分钟）
+## 第八幕：本体能力 —— 约束、能力问句、存储查询与事件（约 9 分钟）
 
-任意账号登录后，左侧导航点「🧬 本体能力」。页面顶部是四张概览卡片（实体类型、关系类型数量、能力问句数、带本体类型的工具数、本体版本），下面是八个标签页。**建议用 `approver1`**，这样第 5、6 步里需要审批权限的按钮才可用。
+任意账号登录后，左侧导航点「🧬 本体能力」。页面顶部是四张概览卡片（实体类型、关系类型数量、能力问句数、带本体类型的工具数、本体版本），下面是九个标签页。**建议用 `approver1`**，这样第 5、6 步里需要审批权限的按钮才可用。
 
 **1. 能力问句**（标签「能力问句」）
 - 应看到：覆盖率 `100.0%`，答得上 `4/4`；四条问题逐条列出，每条标「答得上」并给出依据，例如“4 个原因，均带规程依据”“旧齿轮箱履历 1 条，现役 ['WT-023-GB']”“浪高 1.8m 超过 climb 作业限值 1.5m”。
@@ -251,7 +251,24 @@
 - 应看到：识别出故障、部件类型、资产、症状、资质、海况六类概念，并列出对应子图和候选工具。
 - 说明：填错的故障键在校验层直接拒绝。本体路由目前只记录并给出建议，不限制 Agent 实际能调用的工具。
 
-**8. RDF / SHACL（示范）**（标签「RDF / SHACL（示范）」，约 2 分钟，仅供示范）
+**8. 存储与查询**（标签「存储与查询」，约 3 分钟）
+
+这一页对应 D05「存储查询与映射」：知识到底住在哪儿、查询有几种返回形态、以及一个会让答案悄悄少几行的写法陷阱。
+
+- **四张概览卡**：图谱规模（约 6 千条边、近 4 千个实体）、幂等兜底（「已启用」，重复有效边 0 条）、双时态（已失效边仍在库，历史可查但不参与检索）、映射覆盖率（89.5%，过 85% 门禁）。
+- **知识住在哪儿**：两张表 `kg_entities` / `kg_relations`，下面列出索引，其中 `kg_rel_active_unique` 就是那条"同一 (关系,起点,终点) 在有效状态下只允许一条"的兜底。说明一句：热数据（传感器采样）不进图，走时序表；图里只放几千条冷知识边，所以这个体量用 PostgreSQL 就够，不必上图库。
+- **四种查询形式**：在离线图（217 条三元组）上真跑——`SELECT` 返回 4 行原因、`ASK` 对"SP-008 是否入库"返回 `true`、`CONSTRUCT` 造出 4 条反向边、`DESCRIBE` 抓出 58 条邻接三元组。
+  - 讲法：这四种不是语法糖，是**四种不同性质的返回值**——表、布尔、一张新图、一片子图。`CONSTRUCT` 是通往物化推理的桥（D06 的推理落到工程上最常见的写法就是它配合定时任务）。
+- **OPTIONAL 与 INNER JOIN 的差别**（本页重点）：
+  - 左表对比「LEFT（等价 OPTIONAL）」返回 3 个原因、「INNER JOIN」只剩 1 个，红色标签写着"INNER JOIN 少返回 2 个原因，且不会报错"；被丢掉的是 **绝缘老化、长期过载运行**——它们的措施不需要备件。
+  - 右表是项目实际写法：逐层取、允许取空，那两个原因照样返回，备件列显示"无（仍返回）"。
+  - 讲法：这是 SPARQL 里 `OPTIONAL` 与 `FILTER` 的坑在 SQL 里的翻版。`INNER JOIN` 是默认写法，所以更隐蔽。CQ-01 要求返回 4 个原因，少一个就失败，而**报错信息会指向查询，不指向数据**。
+- **两套本体、两套 IRI**：左侧是离线示范本体 `https://windom.local/ontology#`（6 个对象属性），右侧是运行时导出 `urn:windom:ontology#`（22 个关系）。表格逐行对照，只有 `possibleCause`、`needsPart` 两个标绿「同名」——纯属机械转换时碰巧撞上；4 个标「改名」，其余标「数据属性」（运行时放 JSONB props）。底部红色「不可直接合并」。
+  - 讲法：按 RDF 语义，两个命名空间下的同名类毫无关系。直接 union 会得到两个 `Fault` 节点，SHACL 随后报"每个故障至少要有一个可能原因"——因为装着原因的那个 `Fault` 和空着的这个不是同一个。**这是映射层的缺陷，不是文档问题，而且极难在评审时发现**：两套各自都能过校验、各自都跑得出结果。
+- **映射覆盖率**：缺口 2 个（`SCADA.GB_BEARING_TEMP` 是近似匹配不算等价、`SCADA.UNKNOWN_POINT` 确实没有映射），覆盖率 89.5%，绿色「达标」。
+  - 讲法：文章的建议是把它接成 CI 门禁，低于 85% 不让上线——**指标只有长在一条会失败的检查上，才会被真的看**。
+
+**9. RDF / SHACL（示范）**（标签「RDF / SHACL（示范）」，约 2 分钟，仅供示范）
 
 对照第 2 步“类型约束”那套 Python 校验，这里用标准的 RDF + SHACL 技术栈做同样的事。依赖未安装时，页面只显示安装提示（`pip install rdflib pyshacl 'pyparsing>=3.1'` 后重启服务），其它标签页不受影响。
 - 顶部四张卡片：知识层三元组数量、导出的类、SHACL 形状数量（手写与自动生成各几个）、**真实图谱校验**。应看到绿色「符合」。
@@ -266,7 +283,17 @@
 - 右下「导出」：选「SHACL 形状」「Turtle」点「导出」，可以和 `docs/本体应用.md` 6.1 里的 `FaultShape` 示意对照；也可导出本体词汇或图谱实例，格式可选 Turtle 或 JSON-LD。
 - 说明：这是示范，没有接入写入流程。运行时拦截仍由第 2 步那套 Python 校验负责；SHACL 擅长离线、批量核查整张图，并能表达数量下限、数值范围、必填属性。
 
-**不开页面时的命令行方式**：上述每一项在 `code` 目录下也能用 Python 直接调用，例如 `python3 -c "from windom import cq; print(cq.run_all()['coverage'])"`；对应接口在 `/api/v1/ontology/*`，可在 `/docs` 里的 `ontology` 分组查看。RDF / SHACL 示范也有命令行：
+**不开页面时的命令行方式**：上述每一项在 `code` 目录下也能用 Python 直接调用，例如 `python3 -c "from windom import cq; print(cq.run_all()['coverage'])"`；对应接口在 `/api/v1/ontology/*`，可在 `/docs` 里的 `ontology` 分组查看。存储与查询那一页也有接口：
+
+```bash
+curl -s -H "Authorization: Bearer $TOKEN" localhost:8000/api/v1/ontology/storage
+curl -s -H "Authorization: Bearer $TOKEN" localhost:8000/api/v1/ontology/query-forms
+curl -s -H "Authorization: Bearer $TOKEN" localhost:8000/api/v1/ontology/join-semantics
+curl -s -H "Authorization: Bearer $TOKEN" localhost:8000/api/v1/ontology/vocabularies
+curl -s -H "Authorization: Bearer $TOKEN" localhost:8000/api/v1/ontology/mapping-coverage
+```
+
+RDF / SHACL 示范也有命令行：
 ```bash
 python3 manage.py rdf validate            # 校验真实图谱
 python3 manage.py rdf validate --sample   # 校验一段故意写错的数据
@@ -296,7 +323,7 @@ python3 tests/demo_walkthrough.py
 
 ```bash
 python3 -m pytest tests/test_cq.py tests/test_patterns.py tests/test_tools_route.py tests/test_governance.py tests/test_ontology_api.py tests/test_rdf.py tests/test_guardrails.py -q
-node tests/frontend_smoke.js          # 逐个渲染所有页面，包括「本体能力」的 8 个标签页
+node tests/frontend_smoke.js          # 逐个渲染所有页面，包括「本体能力」的 9 个标签页
 ```
 
 另外两条与本体治理相关的命令，答辩时可以直接跑：

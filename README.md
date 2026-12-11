@@ -7,6 +7,8 @@
 ```
 OffshoreWindOnMAgent/
 ├── README.md                      # 本文件：项目总览
+├── D05到D10_海上风电落地.md        # 逐域分析 D05–D10 的缺口与优先级（六道关）
+├── D05_重写_存储查询与映射.md      # D05 单域深挖：存储形态、查询形式、两套 IRI
 ├── docs/                          # 设计与说明文档
 │   ├── 海上风电场运维智能体-技术设计方案.md   # 总体技术设计
 │   ├── deployment.md              # 部署说明
@@ -23,11 +25,13 @@ OffshoreWindOnMAgent/
 │       ├── OA-Adoption-Guide.md   # 采纳说明：给业务人员的一页纸
 │       └── eval/                  # Lab 5 评测
 │           ├── golden.jsonl       # 黄金集 13 题：CQ / 记忆 / 越界 / 注入 / 无答案
-│           └── result.md          # 评测结果：达标率、失败分析与修法（示例数据）
+│           ├── run_eval.py        # 三层评测脚本：本体 / 护栏 / 智能体，失败按根因分类
+│           ├── result.md          # **脚本实测生成**：13 题过 11（84.6%）
+│           └── result.example.md  # 示例报告（数字与失败分析均为编造，仅作报告姿态参照）
 └── code/                          # 可运行系统
     ├── README.md                  # 详细的快速开始、设计要点、与设计文档的差异
-    ├── DEMO.md                    # 分角色演示手册（9 幕，约 30 分钟）
-    ├── manage.py                  # 管理入口：initdb / seed / serve / check / inject / restock / reset
+    ├── DEMO.md                    # 分角色演示手册（9 幕，约 34 分钟）
+    ├── manage.py                  # 管理入口：initdb / seed / serve / check / inject / restock / reset / orphans / rdf
     ├── requirements.txt           # Python 依赖
     ├── config.env                 # 本地配置：密钥与数据库参数（已由 .gitignore 排除，不要提交）
     ├── config.env.example         # 配置模板：复制为 config.env 后填写真实值
@@ -39,22 +43,23 @@ OffshoreWindOnMAgent/
     │   ├── ontology.ttl           # 最小概念层：7 类、5 个对象属性、7 个数据属性，全中文 label/comment
     │   ├── shapes.ttl             # 6 个 SHACL 形状：必填、数量、类型、取值格式
     │   ├── data.ttl               # 齿轮箱故障族实例：4 原因、8 检查项、4 措施、4 备件、1 规程
-    │   └── queries.rq             # 6 条 CQ 查询，标注编号与预期命中行数
+    │   └── queries.rq             # 6 条 CQ 查询，标注编号与预期命中行数（CQ-01/03/05 已带规程引用）
     ├── scripts/                   # 本体自检：check_ontology.py（SHACL 校验 + 逐条执行 CQ）
     ├── tests/                     # 单元 / 端到端 / 前端冒烟 / 演示自检
     └── windom/                    # 后端主包
         ├── config.py              # 配置读取
         ├── db.py  schema.sql      # PostgreSQL 访问层与数据模型
         ├── llm.py                 # DeepSeek 封装：JSON 重试、流式、token 计量
-        ├── security.py            # RBAC+ABAC、JWT、输入输出护栏、风险分级、哈希链审计
+        ├── security.py            # RBAC+ABAC、JWT、注入检测与脱敏、风险分级、哈希链审计
+        ├── guardrails.py          # 护栏：13 条规则（输入 7 / 输出 5 / 风险 1）、统一结论与试跑
         ├── ontology.py            # 本体：实体/关系类型与约束、传感器、故障因果知识、安全限值、术语词表
         ├── cq.py                  # 能力问句（CQ）清单与覆盖率
         ├── rdf.py                 # RDF 导出与 SHACL 校验示范（可选依赖 rdflib、pyshacl）
         ├── seed.py  seed_docs.py  # 初始化数据与示例规程
         ├── jobs.py                # 后台作业（监控、归档、周期工单、知识沉淀、图谱同步、模型迭代）
-        ├── api/                   # FastAPI：REST + SSE + WebSocket（app.py）；本体能力接口（ontology_api.py）
+        ├── api/                   # FastAPI：REST + SSE + WebSocket（app.py）；本体能力接口（ontology_api.py）；护栏接口（guardrails_api.py）
         ├── agents/                # 总控 Agent、专业 Agent、意图识别与本体路由
-        ├── tools/                 # 工具注册中心：参数校验、最小权限、配额、熔断、审计
+        ├── tools/                 # 工具注册中心：参数校验、最小权限、软白名单路由、配额、熔断、审计
         ├── services/              # 业务服务（见下表）
         └── edge/                  # 边缘节点（72h 缓存、断链续传）与 SCADA 仿真器
 ```
@@ -63,14 +68,15 @@ OffshoreWindOnMAgent/
 
 | 分类 | 模块 | 职责 |
 | --- | --- | --- |
-| 知识图谱与本体 | `kg.py` | 实体/关系读写、时态与溯源、多跳因果链、设计模式（递归包含、事件时间线、资质查询）、先验折算 |
-| | `ontology_gov.py` | 外部系统对齐映射、PROV-O 血缘导出、本体版本生命周期 |
+| 知识图谱与本体 | `kg.py` | 实体/关系读写、时态与溯源、多跳因果链、设计模式（递归包含、事件时间线、资质查询、环境限值）、死节点扫描、先验折算 |
+| | `ontology_gov.py` | 外部系统对齐映射、PROV-O 血缘导出、本体版本生命周期；结构指纹覆盖 Python 声明与两份 TTL |
+| | `storage_view.py` | D05 观测：存储形态、四种 SPARQL 查询形式、OPTIONAL 与 INNER JOIN 的差别、两套 IRI 对照、映射覆盖率 |
 | | `terms.py` | 术语归一化（精确/同义词 → 相似度 → 大模型限定候选） |
 | | `knowledge_eng.py` | 大模型知识抽取与五层校验，入图与审核 |
 | 检索与文档 | `documents.py` `embedding.py` | 规程版本化、章节切分、向量 + BM25 混合检索 |
 | 诊断与监测 | `diagnosis_model.py` | 偏离分析、异常检测、原因排序（朴素贝叶斯）、趋势与健康评分 |
 | | `rules.py` `timeseries.py` `efficiency.py` `faults.py` | 阈值规则与多级预警、实时/历史时序、发电效率、故障注入 |
-| 工单与资源 | `workorders.py` `resources.py` | 工单审批流与时长统计；备件、人员资质、船舶、海况窗口、跨场调度 |
+| 工单与资源 | `workorders.py` `resources.py` | 工单审批流与时长统计；备件、人员资质、船舶、海况窗口、跨场调度；作业限值判定优先读图 |
 | 闭环与治理 | `settle.py` `improve.py` `modelreg.py` `reports.py` | 工单关闭后的知识沉淀、参数校准与黄金集门禁、模型注册、KPI 报表 |
 
 **`windom/agents/`**：`orchestrator.py`（总控，无业务工具）、`specialists.py`（诊断、检索、安全、资源、工单、改进等专业 Agent）、`nlu.py`（意图识别、实体识别、本体路由）、`base.py`（Agent 公共结构）。
@@ -79,27 +85,27 @@ OffshoreWindOnMAgent/
 
 | 文件 | 内容 | 依赖 |
 | --- | --- | --- |
-| `test_unit.py` | 预警分级、护栏、审计链、术语、图谱、原因排序、边缘缓存、本体约束 | PostgreSQL |
+| `test_unit.py` | 预警分级、审计链、术语、图谱、原因排序、边缘缓存、本体约束、死节点扫描、幂等索引、贝叶斯排序 | PostgreSQL |
 | `test_cq.py` | 能力问句回归与覆盖率 | PostgreSQL |
-| `test_patterns.py` | 部分—整体、事件—时间、角色—参与者 | PostgreSQL |
-| `test_tools_route.py` | 工具参数本体类型、本体路由 | PostgreSQL |
-| `test_governance.py` | 先验折算、对齐映射、PROV-O、版本生命周期 | PostgreSQL |
-| `test_ontology_api.py` | 本体能力接口（含 RDF/SHACL 接口及依赖缺失降级）：返回、权限、风场 ABAC、版本流程 | PostgreSQL（TestClient，无需启动服务） |
+| `test_patterns.py` | 部分—整体、事件—时间、角色—参与者、环境限值入图 | PostgreSQL |
+| `test_tools_route.py` | 工具参数本体类型、本体路由、路由软白名单 | PostgreSQL |
+| `test_governance.py` | 先验折算、对齐映射、PROV-O、版本生命周期、指纹覆盖 TTL | PostgreSQL |
+| `test_ontology_api.py` | 本体能力接口：返回、权限、风场 ABAC、版本流程、图谱健康、D05 存储查询五接口、RDF/SHACL 降级 | PostgreSQL（TestClient，无需启动服务） |
 | `test_rdf.py` | RDF 导出、SHACL 校验、形状说明、扰动与自定义 Turtle 校验 | PostgreSQL、rdflib、pyshacl（未安装则跳过） |
-| `test_guardrails.py` | 规则清单、输入拦截、输出改写（执行声明/脱敏）、风险分级、护栏 API | PostgreSQL（TestClient，无需启动服务） |
+| `test_guardrails.py` | 规则清单、输入拦截（含倒装语序的提示词套取）、输出改写（执行声明/脱敏）、风险分级、护栏 API | PostgreSQL（TestClient，无需启动服务） |
 | `test_e2e_api.py` | API 端到端 | 运行中的服务、PostgreSQL、DeepSeek |
-| `frontend_smoke.js` | 前端全部视图冒烟，含「本体能力」8 个标签页 | 运行中的服务、Node |
+| `frontend_smoke.js` | 前端全部视图冒烟，含「本体能力」9 个标签页 | 运行中的服务、Node |
 | `demo_walkthrough.py` | 分角色演示自检 | 运行中的服务 |
 
 
 ## 核心能力
 
-- **知识问答（GraphRAG）**：图谱多跳取证 + 规程检索，答案强制标注来源，资料不足时明确说明"无法确定"。
+- **知识问答（GraphRAG）**：图谱多跳取证 + 规程检索，答案强制标注来源，资料不足时明确说明"无法确定"。定位是 **GraphRAG-lite**——以图谱为证据库、两条证据线在生成前融合，不含社区发现与社区摘要，详见 [`code/README.md`](code/README.md) 的「检索架构」一节。
 - **故障诊断**：同场机组对比、异常检测、基于图谱先验与特征签名的原因排序、趋势外推与健康评分。
 - **预警与工单**：多级预警，二级及以上自动生成紧急工单；审批流分级，高风险操作须双人确认并持作业票。
-- **资源调度**：备件、人员资质、船舶与海况窗口综合编排，支持出海合并与跨场协同。
+- **资源调度**：备件、人员资质、船舶与海况窗口综合编排，支持出海合并与跨场协同。作业限值已从代码常量迁进图谱（`Env` 节点 + `constrains` 边），判定优先读图，图里查不到才回落常量，并把来源显式标出。
 - **知识沉淀与持续改进**：工单关闭后知识回流（新故障模式须专家审核）；参数校准经黄金集门禁（准确率不低于 85%）后发布。
-- **安全与审计**：Agent 没有向 SCADA 写控制指令的工具；L3 高风险操作仅提示。护栏分输入/输出两侧共 13 条规则（注入拦截、敏感信息脱敏、谎称“已执行停机”改写、引用无来源告警），风险按 L0–L4 分级并给出放行条件；审计日志哈希链防篡改。
+- **安全与审计**：Agent 没有向 SCADA 写控制指令的工具；L3 高风险操作仅提示。护栏分输入/输出两侧共 13 条规则（注入拦截、敏感信息脱敏、谎称"已执行停机"改写、引用无来源告警），风险按 L0–L4 分级并给出放行条件；本体路由的结果接成**软白名单**，越界调用只记录、不拦截（先观测漏判率）；审计日志哈希链防篡改。
 
 ## 本体与知识治理
 
@@ -107,17 +113,20 @@ OffshoreWindOnMAgent/
 
 - 关系起点与终点类型的声明式校验，写入图谱时拦截违规
 - 能力问句（CQ）清单及覆盖率回归测试
-- 部分—整体、事件—时间、角色—参与者三个设计模式（含资质有效期）
-- 工具参数的本体类型标注与本体路由
-- 外部系统对齐映射、PROV-O 血缘导出、本体版本生命周期
+- 部分—整体、事件—时间、角色—参与者三个设计模式（含资质有效期）；环境限值（第四类）已入图
+- 工具参数的本体类型标注与本体路由（路由结果接成软白名单，越界调用可观测）
+- 外部系统对齐映射、PROV-O 血缘导出、本体版本生命周期；**结构指纹覆盖 `ontology.py` 与两份 TTL，只改 TTL 也会被检出并点名文件**
 - 工单频次平滑折算进原因先验
+- 图谱写入幂等：应用层合并 props + 数据库部分唯一索引兜底；死节点扫描（`python3 manage.py orphans`）
 - RDF / SHACL 示范：把知识层导出为 RDF，用 SHACL 形状校验整张图，可在前端页面或命令行（`python3 manage.py rdf validate`）运行，仅供示范，不参与运行时
 
-以上能力在前端左侧导航「🧬 本体能力」中以 8 个标签页展示（含 RDF / SHACL 示范页），接口在 `/api/v1/ontology/*`。
+以上能力在前端左侧导航「🧬 本体能力」中以 **9 个标签页**展示（含「存储与查询」与 RDF / SHACL 示范页），接口在 `/api/v1/ontology/*`。
+
+其中「存储与查询」页对应 D05：展示两张表的存储形态与索引、四种 SPARQL 查询形式（SELECT / ASK / CONSTRUCT / DESCRIBE）在离线图上的真实返回、`OPTIONAL` 与 `INNER JOIN` 的差别（哪些原因会被整条丢掉）、以及离线示范本体与运行时导出的谓词对照——两套 IRI 只有 2 个谓词碰巧同名，**按 RDF 语义不可直接合并**。
 
 另有一套面向 `docs/oa/` 那 6 条 CQ 的手写最小本体（`code/ontology/`，OWL 2 + SHACL + SPARQL），与运行时本体同源但更小，用于示范"标准技术栈怎么写"，自检命令 `python3 scripts/check_ontology.py`。
 
-详见 [`docs/本体应用.md`](docs/本体应用.md) 与 [`code/README.md`](code/README.md)。
+详见 [`docs/本体应用.md`](docs/本体应用.md)、[`D05到D10_海上风电落地.md`](D05到D10_海上风电落地.md) 与 [`code/README.md`](code/README.md)。
 
 ## 快速开始
 
@@ -139,9 +148,23 @@ cd code
 python3 -m pytest tests/test_unit.py tests/test_cq.py tests/test_patterns.py \
                   tests/test_tools_route.py tests/test_governance.py tests/test_ontology_api.py tests/test_rdf.py tests/test_guardrails.py -q
 python3 scripts/check_ontology.py     # 本体自检：SHACL + 6 条 CQ，独立于 pytest，退出码可接 CI
+python3 manage.py orphans             # 死节点扫描：列出既无有效出边也无有效入边的实体
 ```
 
 端到端测试（`tests/test_e2e_api.py`）需先启动服务并连通真实的 PostgreSQL 与 DeepSeek。
+
+## 评测
+
+黄金集 13 题分三层评测，离线即可跑本体与护栏两层：
+
+```bash
+python3 docs/oa/eval/run_eval.py              # 本体 + 护栏，不需要服务与模型
+python3 docs/oa/eval/run_eval.py --mode all   # 追加智能体层，需先 python3 manage.py serve
+```
+
+结果写入 `docs/oa/eval/result.md`。当前实测 **13 题过 11（84.6%，过 80% 线）**，两处失败均归因为「能力未实现（无会话记忆）」，不是答错。
+
+评测坚持两条口径：**跳过的题不计入分母、也不当作通过**；失败按 `not_found / wrong_answer / spec_conflict / not_implemented` 分类——口径冲突与能力缺口的处理方式完全不同，混在一个数字里会得出错误结论。`result.example.md` 是同名的示例报告，其中数字与失败分析**均为编造**，只用于说明报告姿态，不可与实测版混用。
 
 ## 注意事项
 

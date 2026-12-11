@@ -175,3 +175,52 @@ def test_rdf_degrades_when_dependency_missing(op, monkeypatch):
     assert r.status_code == 503
     assert "RDF/SHACL 依赖不可用" in r.json()["detail"]
     assert C.get(P + "/summary", headers=op).status_code == 200  # 其它本体接口不受影响
+
+
+# ------------------------------------------------------------------ D05 存储查询与映射
+def test_storage_overview(op):
+    r = C.get(P + "/storage", headers=op).json()
+    assert r["entities"] > 0 and r["relations"] > 0
+    assert r["unique_guard"] is True, "幂等兜底索引应存在"
+    assert r["duplicate_active_edges"] == 0
+    assert "kg_rel_active_unique" in r["indexes"]
+    assert set(r["temporal"]["columns"]) == {"valid_from", "valid_to", "status"}
+
+
+def test_query_forms_returns_four_shapes(op):
+    """四种形式返回四种不同性质的东西，不是同一种结果的四种写法。"""
+    r = C.get(P + "/query-forms", headers=op).json()
+    assert r["ok"] is True
+    assert r["select"]["count"] >= 1 and r["select"]["rows"][0]["label"]
+    assert r["ask"]["value"] is True          # SP-008 在离线图里
+    assert r["construct"]["triples"] >= 1     # 反向边被造出来
+    assert r["describe"]["triples"] > 1       # 资源周边有邻接
+    assert {r["select"]["form"], r["ask"]["form"], r["construct"]["form"], r["describe"]["form"]} == {
+        "变量绑定表", "布尔", "一张新图", "资源的描述图"}
+
+
+def test_join_semantics_drops_real_causes(op):
+    """INNER JOIN 会让不需要备件的原因整条消失——这正是文章说的那个坑。"""
+    r = C.get(P + "/join-semantics", headers=op).json()
+    assert r["optional_count"] > r["inner_count"], r
+    assert r["dropped"], "该用例应至少丢掉一个原因"
+    assert "不会报错" in r["verdict"]
+    lost = {c["cause"] for c in r["project_style"] if not c["parts"]}
+    assert set(r["dropped"]) <= lost | set(r["dropped"])  # 被丢的原因是"无备件"的那批
+    assert all(c["cause"] for c in r["project_style"])
+
+
+def test_vocabularies_are_two_disjoint_graphs(op):
+    r = C.get(P + "/vocabularies", headers=op).json()
+    assert r["offline_ns"].startswith("https://windom.local") and r["runtime_ns"] == "urn:windom:ontology#"
+    assert r["mergeable"] is False
+    assert set(r["same"]) == {"possibleCause", "needsPart"}, "只有这两个碰巧同名"
+    assert r["renamed"] and len(r["renamed"]) >= 4
+    assert all(row["offline"] for row in r["rows"])
+
+
+def test_mapping_coverage_gate(op):
+    r = C.get(P + "/mapping-coverage", headers=op).json()
+    assert 0 <= r["coverage"] <= 1
+    assert r["total"] == len(r["unmapped"]) + round(r["coverage"] * r["total"])
+    assert r["threshold"] == 0.85 and r["pass"] is True

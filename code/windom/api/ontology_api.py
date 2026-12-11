@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from .. import cq, db, ontology as ont, security
 from ..agents import nlu
-from ..services import kg, ontology_gov as gov, resources
+from ..services import kg, ontology_gov as gov, resources, storage_view
 from ..tools import defs  # noqa: F401  触发工具注册
 from ..tools.registry import PermissionDenied, registry
 
@@ -133,6 +133,36 @@ def kg_health(p: security.Principal = Depends(current)):
     rows = kg.orphan_entities(limit=500)
     return J({"orphans": rows, "orphan_count": len(rows),
               "total": db.scalar("SELECT count(*) FROM kg_entities WHERE status<>'deprecated'")})
+
+
+# ------------------------------------------------------------------ 9 D05 存储查询与映射
+# 对应 D05_重写_存储查询与映射.md：存储形态、四种查询形式、OPTIONAL 语义、两套 IRI、映射覆盖率。
+@router.get("/storage")
+def storage_overview(p: security.Principal = Depends(current)):
+    return J(storage_view.storage())
+
+
+@router.get("/query-forms")
+def query_forms(fault_key: str = "GearboxOilTempHigh", p: security.Principal = Depends(current)):
+    """在离线图（rdflib）上真跑 SELECT / CONSTRUCT / ASK / DESCRIBE。"""
+    return J(storage_view.query_forms(fault_key))
+
+
+@router.get("/join-semantics")
+def join_semantics(fault_key: str = "GeneratorWindingTempHigh", p: security.Principal = Depends(current)):
+    """OPTIONAL 与 INNER JOIN 的语义差别：哪些原因会被整条丢掉。"""
+    return J(storage_view.join_semantics(fault_key))
+
+
+@router.get("/vocabularies")
+def vocabularies(p: security.Principal = Depends(current)):
+    """离线示范本体与运行时导出的谓词/命名空间对照。"""
+    return J(storage_view.vocabularies())
+
+
+@router.get("/mapping-coverage")
+def mapping_coverage(system: str = "SCADA", p: security.Principal = Depends(current)):
+    return J(storage_view.mapping_coverage(system))
 
 
 # ------------------------------------------------------------------ 4 资质与证书有效期

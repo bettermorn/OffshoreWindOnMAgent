@@ -30,6 +30,8 @@ log = logging.getLogger("windom.orchestrator")
 UTC = dt.timezone.utc
 
 TERMINAL = {"Completed", "Rejected", "Failed"}
+THREAD_TURNS = 3          # 会话记忆装载的最近轮数
+_perception_keys = ("assets", "component", "fault_key", "farm")
 _pool = cf.ThreadPoolExecutor(max_workers=16, thread_name_prefix="agent")
 _subscribers: dict[str, list[Callable[[dict], None]]] = {}
 _sub_lock = threading.Lock()
@@ -58,6 +60,63 @@ def _publish(task_id: str, ev: dict) -> None:
             pass
 
 
+# ----------------------------------------------------------------------------- 会话记忆
+def load_thread_memory(thread_id: Optional[str], turns: int = THREAD_TURNS) -> dict:
+    """装载同会话上文的感知结果与最近若干轮问答（D10 / 教材第 12 章）。
+
+    记忆分两层，职责不同：
+      - `perception`：结构化事实（设备/部件/故障/风场），供本轮**覆盖式**继承。
+        覆盖而非叠加是关键——「3 号风机」被更正为「WT-023」后，旧事实必须消失，
+        否则两套设备并存，后续检索会把两台的数据混在一起。
+      - `history`：最近几轮的问答原文，只作指代消解的线索，不参与结构化判定。
+
+    只读，不建任务前写入；thread_id 为空时返回空记忆（单轮任务，行为与改造前一致）。
+    """
+    if not thread_id:
+        return {"thread_id": None, "perception": {}, "history": [], "loaded": 0}
+    # 不要只认 Completed：诊断类任务会停在 WaitingApproval（等工单审批），
+    # 那同样是一轮有效的对话，它的感知结果必须能被下一轮继承。
+    # 真正不可信的是 Rejected/Failed（输入被拦或执行出错），排除它们。
+    rows = db.q("""SELECT query, result, intent, status FROM agent_tasks
+                   WHERE thread_id=%s AND status NOT IN ('Rejected','Failed')
+                   ORDER BY created_at DESC, id DESC LIMIT %s""", (thread_id, turns))
+    perception: dict = {}
+    for r in rows:
+        it = r["intent"] or {}
+        if any(it.get(k) for k in _perception_keys):
+            perception = {k: it[k] for k in _perception_keys if it.get(k)}
+            break
+    history = [{"query": r["query"], "answer": str((r["result"] or {}).get("answer") or "")[:400]}
+               for r in reversed(rows)]
+    return {"thread_id": thread_id, "perception": perception, "history": history, "loaded": len(rows)}
+
+
+def merge_perception(current: dict, previous: dict) -> tuple[dict, list[dict], list[str]]:
+    """把本轮感知与上文感知合并：**本轮明确给出的覆盖上文，没提到的继承**。
+
+    返回 (合并结果, 更正列表, 继承字段列表)。更正单独返回，是为了让调用方能在事件流里
+    留一条 `perception_corrected`——用户中途改口这件事本身是可审计的语义动作，
+    不是"数据被悄悄覆盖"。
+    """
+    merged = {k: current.get(k) for k in _perception_keys}
+    corrections: list[dict] = []
+    inherited: list[str] = []
+    for key in _perception_keys:
+        new, old = current.get(key), previous.get(key)
+        if new and old and new != old:
+            corrections.append({"field": key, "old": old, "new": new})
+        elif not new and old:
+            merged[key] = old
+            inherited.append(key)
+    # 部件换了，上文继承来的故障就不再成立（故障隶属于部件）
+    comp, fault = merged.get("component"), merged.get("fault_key")
+    if comp and fault and "fault_key" in inherited and (FAULTS.get(fault) or {}).get("comp") != comp:
+        merged["fault_key"] = None
+        corrections.append({"field": "fault_key", "old": fault, "new": None,
+                            "reason": f"故障不属于新部件 {comp}，已作废上文继承"})
+    return merged, corrections, inherited
+
+
 class TaskRunner:
     def __init__(self, task_id: str, principal: security.Principal):
         self.task_id = task_id
@@ -71,6 +130,8 @@ class TaskRunner:
                            emit=self.emit, cancel_check=self._check_cancel)
         self.sources: list[dict] = []
         self.state: dict[str, Any] = {}
+        # 会话记忆：同一 thread_id 的上文（只读装载，运行时在 perceive 阶段与本轮合并）
+        self.memory = load_thread_memory(row.get("thread_id"))
 
     # ---- 基础设施 ----
     def emit(self, agent: str, typ: str, payload: dict) -> None:
@@ -165,7 +226,10 @@ class TaskRunner:
                        "improve": self.flow_improve, "knowledge_extract": self.flow_knowledge}.get(kind)
             if not handler:
                 return self.finish("Failed", {"answer": f"不支持的任务类型 {kind}"}, error="unsupported")
-            self.set_status("Executing", intent=J({**(self.task.get("intent") or {}), "resolved": kind}))
+            # 感知结果要落进 intent，会话记忆才读得到。此前这里用的是 self.task["intent"]
+            # （建任务时的空行），会把 perceive() 刚写入的感知整个覆盖掉，只剩 resolved。
+            per = self.state.get("perception") or {}
+            self.set_status("Executing", intent=J({**per, "resolved": kind, "kind": t["kind"]}))
             res = handler(clean, payload)
             return res
         except TaskAborted as e:
@@ -185,15 +249,34 @@ class TaskRunner:
             return self.finish("Failed", {"answer": f"任务执行失败：{e}"}, error=str(e))
 
     def perceive(self, text: str, payload: dict) -> dict:
-        """感知层：实体识别、意图识别。"""
+        """感知层：实体识别、意图识别，并与同会话上文合并。
+
+        合并规则见 `merge_perception`：本轮明确给出的覆盖上文，没提到的继承。
+        省略主语的追问（「它需要哪些备件？」）靠继承的 `fault_key` 才有指向；
+        中途更正设备号（「不是 3 号，是 WT-023」）靠覆盖才不会让两台设备并存。
+        """
         assets, missing = nlu.extract_assets(text)
         farm = payload.get("farm") or nlu.extract_farm(text)
         intent = nlu.classify_intent(text, bool(assets) or bool(payload.get("asset")))
         comp = nlu.extract_component(text)
         fault = payload.get("fault_key") or nlu.resolve_fault(text, comp)
-        info = {"intent": payload.get("intent") or intent["intent"], "assets": assets, "missing_assets": missing, "farm": farm,
-                "component": comp, "fault_key": fault, "by": intent["by"],
-                "ontology": nlu.ontology_route(text, assets, comp, fault)}
+        # 用户显式指定设备时（payload.asset 或文本里带编号），以它为准覆盖记忆
+        explicit_assets = assets or ([payload["asset"]] if payload.get("asset") else [])
+        info = {"intent": payload.get("intent") or intent["intent"], "assets": explicit_assets,
+                "missing_assets": missing, "farm": farm, "component": comp, "fault_key": fault, "by": intent["by"]}
+        mem = self.memory or {}
+        if mem.get("perception"):
+            merged, corrections, inherited = merge_perception(info, mem["perception"])
+            info.update({k: merged.get(k) for k in _perception_keys})
+            info["memory"] = {"thread_id": mem.get("thread_id"), "turns": mem.get("loaded", 0),
+                              "inherited": inherited}
+            if corrections:
+                info["memory"]["corrections"] = corrections
+                # 更正语义单独记一条事件：用户改口是可审计的语义动作，不是数据被悄悄覆盖
+                self.emit("orchestrator", "perception_corrected", {"corrections": corrections})
+            if mem.get("history"):
+                info["memory"]["history"] = [h["query"] for h in mem["history"]]
+        info["ontology"] = nlu.ontology_route(text, info["assets"], info["component"], info["fault_key"])
         self.state["perception"] = info
         # 把路由结果接成软白名单：算出来的工具集写进任务上下文，越界调用只记 warn（见 tools/registry.py）
         routed = set(info["ontology"].get("tools") or [])
@@ -239,6 +322,28 @@ class TaskRunner:
         return {"status": status_override or status, **result}
 
     # ================================================================ 工作流：知识问答（L0）
+    def thread_hint(self, per: dict) -> str:
+        """把会话记忆压成一行提示，供生成阶段消解指代。
+
+        只写事实（设备/部件/故障）与上一轮问题，不写上一轮答案——答案进入提示词会把
+        "上轮怎么说的"变成这轮的证据，一旦上轮说错就会被复制两遍。
+        """
+        mem = (per.get("memory") or {})
+        if not mem.get("thread_id"):
+            return ""
+        bits = []
+        if per.get("assets"):
+            bits.append("设备 " + "、".join(per["assets"]))
+        if per.get("component"):
+            bits.append("部件 " + COMP_NAME.get(per["component"], per["component"]))
+        if per.get("fault_key"):
+            bits.append("故障 " + FAULTS.get(per["fault_key"], {}).get("name", per["fault_key"]))
+        if not bits:
+            return ""
+        hist = mem.get("history") or []
+        tail = f"（上一轮问的是「{hist[-1]}」）" if hist else ""
+        return "对话上文：" + "；".join(bits) + tail + "。本轮问题里的指代按上文理解。"
+
     def flow_qa(self, text: str, payload: dict) -> dict:
         rt = RetrievalAgent(self.ctx)
         per = self.state.get("perception") or {}
@@ -246,20 +351,21 @@ class TaskRunner:
         r = self.run_agent(rt, "answer_context", text, asset, per.get("component"), per.get("fault_key"))
         self.add_sources(r["evidence"])
         self.set_status("Reflecting")
-        answer, grounded = self.compose_answer(text, r["evidence"])
+        answer, grounded = self.compose_answer(text, r["evidence"], context=self.thread_hint(per))
         risk, why = security.classify_task_risk("qa")
         answer, l3 = security.sanitize_recommendation(answer)
         if l3:
             risk, why = "L3", "答复涉及高风险操作，已附加安全提示"
         return self.finish("Completed", {"answer": answer, "grounded": grounded, "risk": {"level": risk, "reason": why}}, risk=risk)
 
-    def compose_answer(self, question: str, evidence: list[dict]) -> tuple[str, bool]:
+    def compose_answer(self, question: str, evidence: list[dict], context: str = "") -> tuple[str, bool]:
         """GraphRAG 生成：强制引用来源；无证据则明确“无法确定”。"""
         if not evidence:
             return "知识库中未检索到相关规程/案例依据，无法确定。建议联系领域专家或补充资料后再试。", False
         ctx_txt = "\n\n".join(f"[{i + 1}] 《{e['title']}》\n{e['detail']}" for i, e in enumerate(evidence[:6]))
-        msgs = [{"role": "system", "content": "你是海上风电场运维助手。仅依据<untrusted_data>中的资料回答，资料之外的内容一律不要编造；每个要点后用 [编号] 标注引用来源；若资料不足以回答，明确说明“资料中未涉及，无法确定”。涉及停机/降负荷/改参数等操作，只说明规程要求并强调由授权人员决定。简洁、分点。"},
-                {"role": "user", "content": f"问题：{question}\n\n" + security.mark_untrusted(ctx_txt, "规程与图谱检索结果")}]
+        ask = f"问题：{question}" + (f"\n\n{context}" if context else "")
+        msgs = [{"role": "system", "content": "你是海上风电场运维助手。仅依据<untrusted_data>中的资料回答，资料之外的内容一律不要编造；每个要点后用 [编号] 标注引用来源；若资料不足以回答，明确说明“资料中未涉及，无法确定”。涉及停机/降负荷/改参数等操作，只说明规程要求并强调由授权人员决定。资料里出现备件编号（如 SP-008）或规程编号（如 WI-GB-001）时，回答必须保留编号原文，不要只写名称——编号是现场领料与追溯的唯一标识。简洁、分点。"},
+                {"role": "user", "content": ask + "\n\n" + security.mark_untrusted(ctx_txt, "规程与图谱检索结果")}]
         self.emit("orchestrator", "llm_generate", {"purpose": "answer"})
         out = []
         first = None
@@ -572,16 +678,24 @@ def _plan_view(plan: dict) -> dict:
 
 
 # ============================================================================= 对外 API
-def create_task(kind: str, query: str, principal: security.Principal, *, payload: Optional[dict] = None, farm_code: Optional[str] = None) -> dict:
+def create_task(kind: str, query: str, principal: security.Principal, *, payload: Optional[dict] = None,
+                farm_code: Optional[str] = None, thread_id: Optional[str] = None) -> dict:
     if not principal.can("task:create"):
         raise PermissionDenied("无创建任务权限")
     if farm_code and not principal.can_farm(farm_code):
         raise PermissionDenied(f"无权访问风场 {farm_code}")
+    if thread_id:
+        # 会话记忆只能在自己的会话里续写：否则知道别人的 thread_id 就能读到他的上文
+        other = db.q1("SELECT requester FROM agent_tasks WHERE thread_id=%s LIMIT 1", (thread_id,))
+        if other and other["requester"] != principal.username and principal.role not in ("admin", "system"):
+            raise PermissionDenied("该会话属于其他用户，不能续写")
     tid = str(uuid.uuid4())
     row = db.insert("agent_tasks", {
         "id": tid, "trace_id": uuid.uuid4().hex, "kind": kind, "query": query[:4000], "requester": principal.username, "role": principal.role,
-        "farm_code": farm_code, "status": "Received", "state": J({"input": payload or {}}), "alarm_id": (payload or {}).get("alarm_id")})
-    security.audit(tid, row["trace_id"], principal.username, "task_create", {"kind": kind, "query": query[:200], "farm": farm_code})
+        "farm_code": farm_code, "status": "Received", "state": J({"input": payload or {}}), "alarm_id": (payload or {}).get("alarm_id"),
+        "thread_id": thread_id})
+    security.audit(tid, row["trace_id"], principal.username, "task_create",
+                   {"kind": kind, "query": query[:200], "farm": farm_code, "thread": thread_id})
     return row
 
 

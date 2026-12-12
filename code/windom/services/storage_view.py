@@ -187,8 +187,20 @@ def join_semantics(fault_key: str = "GeneratorWindingTempHigh") -> dict:
 
 # ------------------------------------------------------------------ 4 两套本体的词汇对照
 def vocabularies() -> dict:
-    """离线 TTL 与运行时导出的谓词/命名空间对照，并给出"能不能合并"的判断。"""
+    """离线 TTL 与运行时导出的谓词/命名空间对照，并给出"能不能合并"的判断。
+
+    `status` 的四种取值：
+      same      两边谓词同名，仍不能直接 union（命名空间不同），但至少能机械对齐
+      renamed   概念在、谓词名不同，靠 VOCAB_ALIGN 建立对应
+      data_prop 离线是数据属性（挂字面量），运行时放在 JSONB props 里，不是谓词
+      missing   离线有、运行时没有——这是需要 CI 断言的唯一状态
+
+    `renamed` 必须验证目标关系仍存在于 RELATION_SPEC。否则有人把 `remedy` 改名成 `fix`
+    之后，`_prop("remedy")` 依旧算得出 "remedy" 这个名字，断言就永远绿灯——
+    那正是这类"两份东西应该一致"的约束最典型的失效方式。
+    """
     from rdflib import Graph
+    from rdflib.namespace import OWL, RDF, RDFS
 
     g = Graph()
     for f in ("ontology.ttl", "data.ttl"):
@@ -200,30 +212,40 @@ def vocabularies() -> dict:
     from ..rdf import _prop
     runtime = {str(_prop(k)).split("#")[-1] for k in ont.RELATION_SPEC}
 
-    rows, unmapped = [], []
+    rows, unmapped, dropped = [], [], []
     for name in sorted(offline):
         target = VOCAB_ALIGN.get(name)
-        if target:
+        if target and target in ont.RELATION_SPEC:
             rt_name = str(_prop(target)).split("#")[-1]
             # 同名：转换后与离线名一致；改名：概念在，但谓词名不同
             rows.append({"offline": name, "runtime": rt_name, "kind": "object",
                          "status": "same" if rt_name == name else "renamed"})
+        elif target:
+            # 映射表里写了目标，但 RELATION_SPEC 里已经没有这个关系：谓词被改名或删掉了
+            rows.append({"offline": name, "runtime": None, "kind": "object", "status": "missing",
+                         "reason": f"VOCAB_ALIGN 期望 {target!r}，但 ontology.RELATION_SPEC 中不存在"})
+            unmapped.append(name)
+            dropped.append(f"{name} → {target}")
         elif name in OFFLINE_DATA_PROPS:
             rows.append({"offline": name, "runtime": OFFLINE_DATA_PROPS[name],
                          "status": "data_prop", "kind": "data"})
         else:
-            rows.append({"offline": name, "runtime": None, "status": "missing", "kind": "?"})
+            rows.append({"offline": name, "runtime": None, "status": "missing", "kind": "?",
+                         "reason": "既不在 VOCAB_ALIGN，也不在 OFFLINE_DATA_PROPS"})
             unmapped.append(name)
 
+    offline_classes = len({str(c).split("#")[-1] for c in g.subjects(RDF.type, OWL.Class)} |
+                          {str(c).split("#")[-1] for c in g.subjects(RDF.type, RDFS.Class)})
     return {
         "offline_ns": WIND_OFFLINE, "runtime_ns": WIND_RUNTIME,
-        "offline_classes": 7, "runtime_classes": len(ont.ENTITY_TYPES),
+        "offline_classes": offline_classes, "runtime_classes": len(ont.ENTITY_TYPES),
         "offline_objects": sum(1 for r in rows if r["kind"] == "object"),
         "runtime_objects": len(ont.RELATION_SPEC),
         "rows": rows,
         "same": [r["offline"] for r in rows if r["offline"] == r["runtime"]],
         "renamed": [r["offline"] for r in rows if r["status"] == "renamed"],
         "unmapped": unmapped,
+        "broken_align": dropped,
         "mergeable": False,
         "note": "按 RDF 语义，两个命名空间下的同名类毫无关系；直接 union 会得到两个 Fault 节点，"
                 "SHACL 随后报『每个故障至少要有一个可能原因』。这是映射层的缺陷，不是文档问题。",

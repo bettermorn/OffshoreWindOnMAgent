@@ -197,6 +197,9 @@ class TaskReq(BaseModel):
     period: Optional[str] = None
     source_id: Optional[str] = None
     text: Optional[str] = None
+    # 会话记忆（D10）：同一 thread_id 的多次提问共享上文感知与最近几轮问答。
+    # 不传即单轮任务，行为与改造前一致。
+    thread_id: Optional[str] = Field(default=None, max_length=64)
     wait: bool = False
 
 
@@ -206,7 +209,7 @@ async def create_task(req: TaskReq, p: security.Principal = Depends(need("task:c
     kinds = {"auto", "ask", "qa", "diagnose", "alarm", "stats", "efficiency", "report", "schedule", "improve", "knowledge_extract"}
     if req.kind not in kinds:
         raise HTTPException(400, f"kind 必须是 {sorted(kinds)}")
-    payload = {k: v for k, v in req.model_dump().items() if k not in ("query", "kind", "wait") and v is not None}
+    payload = {k: v for k, v in req.model_dump().items() if k not in ("query", "kind", "wait", "thread_id") and v is not None}
     if req.kind == "knowledge_extract" and not p.can("knowledge:ingest"):
         raise PermissionDenied("无知识抽取权限")
     if req.asset:
@@ -214,7 +217,7 @@ async def create_task(req: TaskReq, p: security.Principal = Depends(need("task:c
         if a:
             farm_guard(p, a["code"])
         payload["asset"] = req.asset.upper()
-    t = orch.create_task(req.kind, req.query, p, payload=payload, farm_code=req.farm)
+    t = orch.create_task(req.kind, req.query, p, payload=payload, farm_code=req.farm, thread_id=req.thread_id)
     if req.wait:
         res = await asyncio.to_thread(orch.run_task, t["id"], p)
         return J({"task_id": str(t["id"]), **res})
@@ -529,6 +532,20 @@ def kg_fault(fault_key: str, p: security.Principal = Depends(current)):
 @app.get("/api/v1/knowledge/candidates", tags=["knowledge"])
 def candidates(status: Optional[str] = "pending", p: security.Principal = Depends(need("knowledge:review"))):
     return J(knowledge_eng.list_candidates(None if status == "all" else status))
+
+
+@app.get("/api/v1/knowledge/extract-quality", tags=["knowledge"])
+def extract_quality(mode: str = "rule", persist: bool = False,
+                    p: security.Principal = Depends(need("knowledge:review"))):
+    """字段级抽取质量（D9 / 教材 11.5.1）：fault/cause/action 各自的 P/R/F1。
+
+    `mode=rule` 走确定性基线（快、无需 API key），`mode=llm` 走生产抽取路径（慢、会调模型）。
+    两者跑同一个金标注集，数字可直接对比——这是「换模型后能不能看出变化」的落地方式。
+    """
+    from ..services import extract_eval
+    if mode not in extract_eval.EXTRACTORS:
+        raise HTTPException(400, f"mode 须为 {sorted(extract_eval.EXTRACTORS)}")
+    return J({**extract_eval.run(mode=mode, persist=persist), "history": extract_eval.history(5)})
 
 
 class ReviewReq(BaseModel):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from typing import Any, Optional
 
 from .. import db, llm, security
@@ -124,6 +125,27 @@ def pattern_evidence(question: str, asset: Optional[str] = None, comp: Optional[
             ev.append({"type": "kg", "pattern": "env_constraint", "id": f"kg:env:wind={wind}",
                        "title": f"图谱·环境约束：风速 {wind}m/s 时的阻断判定",
                        "detail": "；".join(f"{b['work_type']}（{b['rule_id']}，{'、'.join(b['exceeded'])}）" for b in blocked)})
+
+    # 5) 故障链备件：故障已确定，问的是备件/耗材/更换
+    #    这类问题的答案在「故障→原因→措施→备件」这条链上，不在规程正文里。
+    #    省略主语的追问（「它需要哪些备件？」）靠会话记忆继承的 fault_key 才能走到这里。
+    if fault_key and re.search(r"备件|配件|零件|库存|耗材|更换|换油|油品|SP-\d+", q, re.I):
+        kn = kg.fault_knowledge(fault_key)
+        if kn and kn.get("causes"):
+            rows, parts = [], []
+            for c in kn["causes"]:
+                acts = []
+                for a in c.get("actions") or []:
+                    codes = [f"{p['code']}({p.get('name') or ''})" for p in (a.get("parts") or [])]
+                    parts += codes
+                    acts.append(f"{a['name']}" + (f"→{'、'.join(codes)}" if codes else "（无需备件）"))
+                rows.append(f"{c['name']}: " + "；".join(acts))
+            ev.append({
+                "type": "kg", "pattern": "fault_chain", "id": f"kg:{fault_key}:parts",
+                "title": f"图谱·故障链：{kn.get('name') or fault_key} 的原因→措施→备件",
+                "detail": "；".join(rows) + ("。涉及备件：" + "、".join(dict.fromkeys(parts)) if parts else "。"),
+                "meta": {"fault": fault_key, "parts": list(dict.fromkeys(parts))},
+            })
     return ev
 
 

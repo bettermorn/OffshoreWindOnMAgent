@@ -15,7 +15,7 @@ from typing import Any, Optional
 
 from .. import db
 from ..ontology import FAULTS, SENSOR_NAME, WARNING_LEVELS
-from . import kg, rules
+from . import invariants, kg, rules
 
 
 # ------------------------------------------------------------------ 1 规则一致性
@@ -149,6 +149,10 @@ def data_quality() -> dict:
         "completeness": ratio(ent_noname, ent_total),
         "consistency": {"conflict_rate": round(conflict_rate, 4), "good_rate": round(1 - conflict_rate, 4),
                         "note": "写入时按 RELATION_SPEC 校验起止类型，这里是已入库数据的表现"},
+        # 教材 5.5.1：刚性约束冲突率 = 违反硬约束的实例数 ÷ 总实例数。
+        # 起止类型只是其中一半；shapes.ttl 的四条业务不变量由写入断言守住，两本账都摆出来。
+        "business_invariants": {**invariants.stats(),
+                                "note": "shapes.ttl 业务形状的写入拦截计数（先验区间、措施依据、故障原因、规程版本）"},
         "timeliness": ratio(stale, rel_total),
         "lineage": ratio(no_source, rel_total),
         "note": "四个指标都来自当前库，可复算。完整性看实体，其余看关系——"

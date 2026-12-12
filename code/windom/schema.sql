@@ -619,3 +619,19 @@ ALTER TABLE ontology_versions ADD COLUMN IF NOT EXISTS snapshot_files JSONB NOT 
 CREATE UNIQUE INDEX IF NOT EXISTS kg_rel_active_unique
     ON kg_relations (rel, src, dst)
     WHERE status = 'active' AND valid_to IS NULL;
+
+-- 会话记忆（D10 / 教材第 12 章）：thread_id 把多轮提问串成一段对话。
+-- 没有它，两轮就是两次完全独立的任务——「它需要哪些备件」里的「它」无处指向，
+-- 「不是 3 号，是 WT-023」这种更正也无从表达。为空表示单轮任务（向后兼容）。
+ALTER TABLE agent_tasks ADD COLUMN IF NOT EXISTS thread_id TEXT;
+CREATE INDEX IF NOT EXISTS agent_tasks_thread ON agent_tasks(thread_id, created_at DESC);
+
+-- 抽取质量评估（D09 / 教材 11.5.1）：字段级 P/R/F1 的历次结果，供看板比对模型与 prompt 变更
+CREATE TABLE IF NOT EXISTS extract_eval_runs (
+    id SERIAL PRIMARY KEY,
+    ts TIMESTAMPTZ NOT NULL DEFAULT now(),
+    extractor TEXT NOT NULL,                  -- 抽取器标识（模型版本/rule-baseline）
+    gold_file TEXT,
+    n_gold INT,
+    metrics JSONB NOT NULL DEFAULT '{}'       -- {fault:{p,r,f1}, cause:{...}, action:{...}}
+);

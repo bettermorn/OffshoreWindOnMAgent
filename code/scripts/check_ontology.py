@@ -6,10 +6,11 @@
     python3 scripts/check_ontology.py -v          # 附每条 CQ 的前 3 行结果
     python3 scripts/check_ontology.py --data ontology/data.ttl
     python3 scripts/check_ontology.py --query CQ-05   # 只跑某一条
+    python3 scripts/check_ontology.py --skip-vocab    # 不检查两套本体的词汇一致性
 
 退出码：
-    0  形状全部合规，且每条 CQ 命中行数 ≥ 1 并等于 expect
-    1  存在违规、查询失败，或命中行数与 expect 不符
+    0  形状全部合规，词汇一致，且每条 CQ 命中行数 ≥ 1 并等于 expect
+    1  存在违规、词汇漂移、查询失败，或命中行数与 expect 不符
     2  文件缺失或依赖未安装
 """
 from __future__ import annotations
@@ -160,14 +161,56 @@ def run_queries(data, path: Path, only: str | None, verbose: bool) -> bool:
     return all_ok
 
 
+# ---------------------------------------------------------------- 词汇一致性
+def vocab_check() -> tuple[bool, list[str], list[str]]:
+    """两套本体（离线示范 TTL / 运行时 RELATION_SPEC）的谓词必须能逐一对上。
+
+    为什么这条断言值得写：两个命名空间下的同名类按 RDF 语义毫无关系，直接 union 会得到
+    两个 Fault 节点。目前两边能对上，靠的是 `storage_view.VOCAB_ALIGN` 这张人工映射表——
+    它不会自己报错，只会在某天有人试图合并两个图时突然发作。写成断言才等于存在。
+
+    检查项：
+      1. 离线对象属性必须都能映射到仍存在的运行时关系（missing / broken_align 均为空）
+      2. 反过来，运行时关系也应被离线本体覆盖，否则"运行时能写、离线查不到"
+    """
+    sys.path.insert(0, str(CODE_DIR))
+    from windom import ontology as ont
+    from windom.services import storage_view
+
+    v = storage_view.vocabularies()
+    problems: list[str] = []
+    for row in v["rows"]:
+        if row["status"] == "missing":
+            problems.append(f"离线谓词 {row['offline']} 在运行时没有对应（{row.get('reason', '未映射')}）")
+    # 反向：运行时的关系若一条都不在离线本体里，说明离线示范已经跟不上
+    covered = {storage_view.VOCAB_ALIGN.get(r["offline"]) for r in v["rows"] if r["status"] != "missing"}
+    runtime_only = sorted(k for k in ont.RELATION_SPEC if k not in covered)
+    if len(runtime_only) == len(ont.RELATION_SPEC):
+        problems.append("运行时关系与离线本体完全没有交集，两套本体已彻底脱钩")
+    return not problems, problems, runtime_only
+
+
+def print_vocab(ok: bool, problems: list[str], runtime_only: list[str]) -> None:
+    from windom import ontology as ont
+    if ok:
+        print("  ✓ 通过：离线谓词均能映射到运行时关系")
+    else:
+        print(f"  ✗ 不一致：{len(problems)} 处")
+        for p in problems:
+            print(f"    - {p}")
+    # 运行时独有是常态（22 个关系 vs 离线 6 个对象属性），列数量即可，不算失败
+    print(f"    （运行时独有 {len(runtime_only)}/{len(ont.RELATION_SPEC)} 个关系，属预期差异）")
+
+
 # ---------------------------------------------------------------- 主流程
 def main() -> int:
-    ap = argparse.ArgumentParser(description="本体自检：SHACL 校验 + 逐条 CQ 查询")
+    ap = argparse.ArgumentParser(description="本体自检：SHACL 校验 + 词汇一致性 + 逐条 CQ 查询")
     ap.add_argument("--ontology", type=Path, default=ONT_DIR / "ontology.ttl")
     ap.add_argument("--shapes", type=Path, default=ONT_DIR / "shapes.ttl")
     ap.add_argument("--data", type=Path, default=ONT_DIR / "data.ttl")
     ap.add_argument("--queries", type=Path, default=ONT_DIR / "queries.rq")
     ap.add_argument("--query", help="只跑指定 CQ，如 CQ-05")
+    ap.add_argument("--skip-vocab", action="store_true", help="跳过两套本体的词汇一致性检查")
     ap.add_argument("-v", "--verbose", action="store_true", help="打印每条 CQ 的前 3 行结果")
     args = ap.parse_args()
 
@@ -190,11 +233,20 @@ def main() -> int:
     print(f"  数据 {rel(args.data)}      {len(data):>4} 三元组")
     print()
 
-    print("[1/2] SHACL 校验")
+    print("[1/3] SHACL 校验")
     shapes_ok = run_shacl(data, shapes, onto)
     print()
 
-    print("[2/2] CQ 查询")
+    print("[2/3] 词汇一致性（离线示范本体 ↔ 运行时 RELATION_SPEC）")
+    vocab_ok = True
+    if args.skip_vocab:
+        print("  — 已跳过（--skip-vocab）")
+    else:
+        vocab_ok, problems, runtime_only = vocab_check()
+        print_vocab(vocab_ok, problems, runtime_only)
+    print()
+
+    print("[3/3] CQ 查询")
     try:
         queries_ok = run_queries(data, args.queries, args.query, args.verbose)
     except Exception as e:
@@ -202,7 +254,7 @@ def main() -> int:
         return 2
     print()
 
-    if shapes_ok and queries_ok:
+    if shapes_ok and vocab_ok and queries_ok:
         print("结果：通过")
         return 0
     print("结果：未通过")

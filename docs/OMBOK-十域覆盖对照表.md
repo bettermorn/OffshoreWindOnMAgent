@@ -6,6 +6,8 @@
 > 核查方式：逐域提取教材核心能力 → 在代码中定位实现（文件:行号）→ 判定覆盖面
 > **本次核查只读，未修改任何代码。**
 
+> ⚠️ **核查基准已不在工作区**：教材文件已在提交 `9ef89e3` 中删除（9472 行）。本表的判定基于该文件当时的内容；复核原始依据用 `git show 9ef89e3^:docs/OMBOK-本体知识体系-教材.md`。
+
 ## 结论摘要
 
 **十个域全部有覆盖，但深度差异极大。**
@@ -221,9 +223,30 @@
 - **可运行验证**：所有标 ✓ 的能力都有对应测试或前端页面，测试总数 11 个文件、152 项通过（截至本次核查）；
 - **未修改代码**：本次核查只读，结论不代表"已修复"。
 
+## 实施后的变化（2026-12-12 追加）
+
+上表是 2026-12-11 的**只读核查结论**，保留原样以便复核。此后按 `docs/OMBOK-改进建议.md`
+完成了 P0/P1 中的 7 项，对应行的判定已改变——记在这里，不改写原表：
+
+| 域 | 原缺口 | 现状 | 落点 |
+|---|---|---|---|
+| D3 | SHACL 未进写入门禁（✗） | **已接入**：4 条业务形状翻译成写入断言（先验区间、措施须有 cites、故障须有原因、规程须有版本），违反抛 `OntologyViolation` 并随事务回滚；批量路径同过 | `services/invariants.py`、`services/kg.py`、`services/knowledge_eng.py` |
+| D5 | 词汇一致性无检查 | **已接 CI**：`check_ontology.py` 新增第 2 步，离线谓词映射不到运行时关系即退出码 1（实测把 `remedy` 改名 `fix` 会红并指出缺哪个） | `scripts/check_ontology.py::vocab_check` |
+| D7 | `closeMatch` 默认丢弃，调用方分不清"没映射"与"有但不精确" | **已加降级通道**：`resolve(..., allow_close=True)` 返回并标注 `is_exact`；`resolve_one()` 给 exact/close/unmapped 三态；`/ontology/mappings/resolve` 对外可用 | `services/ontology_gov.py`、`api/ontology_api.py` |
+| D6 | 模型迭代门禁用绝对 85%，遇数据漂移必然破线 | **已改相对基线**：新参数与当前参数在同一份黄金集上比，允许 1 个百分点回退；绝对目标只作参考线 | `services/improve.py::evaluate_gate` |
+| D9 | 无抽取 P/R/F1 | **已补**：36 条金标注 + 字段级 P/R/F1，rule 基线与 llm 生产路径可对比；CLI `manage.py extract-eval`、接口 `/knowledge/extract-quality`、评测第 4 层 | `services/extract_eval.py`、`docs/oa/eval/extract_gold.jsonl` |
+| D10 | 无多轮会话记忆（✗） | **已补**：`thread_id` + 感知继承/覆盖 + `perception_corrected` 事件；评测 G08/G09 由失败转通过，智能体层 11/13 → 13/13 | `agents/orchestrator.py`、`schema.sql` |
+| D6 | 规则留在代码里缺少决策记录 | **已写 ADR**：为什么留在代码、现有保障、什么条件下才搬进本体（含"指纹不含阈值"这一真实缺口） | `docs/oa/ADR-001-规则归属.md` |
+
+仍按 P2 **明确不做**的项不变：推理机、SWRL、R2RML/VKG、SPARQL 端点、KGE、CDC、社区摘要、
+MDM、二义性自动检测。理由见 `docs/OMBOK-改进建议.md` 第三节——不是能力不足，是当前规模下的取舍。
+
 ## 相关文档
 
 - `docs/OMBOK-本体知识体系-教材.md` — 核查基准
+- `docs/OMBOK-改进建议.md` — 由本表推导出的改进清单（P0/P1/P2）
+- `docs/oa/ADR-001-规则归属.md` — 阈值规则为何留在代码里（D6）
+- `docs/oa/eval/extract_gold.jsonl` — 抽取质量金标注集（D9，36 条）
 - `docs/oa/OA-Frontend-Coverage.md` — **前端展示**覆盖（D06–D10 的页面落点与缺口，与本表视角不同：本表问"能力有没有"，那份问"界面上看不看得见"）
 - `D05到D10_海上风电落地.md` — 逐域深度分析（含技术方案与优先级建议）
 - `D05_重写_存储查询与映射.md` — D5 单域深挖

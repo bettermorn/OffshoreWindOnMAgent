@@ -32,6 +32,10 @@ def main() -> int:
     op = sub.add_parser("orphans", help="死节点扫描：列出既无有效出边也无有效入边的实体（D09）")
     op.add_argument("--type", dest="otypes", help="只看某些类型，逗号分隔，如 Document,Action")
     op.add_argument("--limit", type=int, default=200)
+    ep = sub.add_parser("extract-eval", help="抽取质量：字段级 P/R/F1（D09 / 教材 11.5.1）")
+    ep.add_argument("--mode", choices=["rule", "llm"], default="rule",
+                    help="rule=确定性基线（快、无需 API key），llm=生产抽取路径")
+    ep.add_argument("--save", action="store_true", help="把本次结果写入 extract_eval_runs 供比对")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -87,6 +91,15 @@ def main() -> int:
             print(f"  {r['type']:14s}{r['key']:28s}{r['name'] or ''}")
         if rows:
             print("提示：孤立实体不参与检索，通常是「入库了但没接上关系」，或引用被弃用后悬空。")
+        return 0
+    elif args.cmd == "extract-eval":
+        from windom.services import extract_eval
+        r = extract_eval.run(mode=args.mode, persist=args.save)
+        print(extract_eval.format_report(r))
+        print(f"\n有偏差的样本 {r['cases_with_error']}/{r['n_gold']} 条"
+              + (f"，已记录 run_id={r.get('run_id')}" if args.save else "（--save 可写入历次结果）"))
+        for e in r["errors"][:8]:
+            print(f"  {e['id']} {e['doc']}  漏抽={e['missed']}  多抽={e['spurious']}")
         return 0
     elif args.cmd == "rdf":
         try:

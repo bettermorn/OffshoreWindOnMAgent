@@ -3,7 +3,7 @@
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const S = { token: localStorage.getItem("wom_token"), user: null, farm: null, farms: [], view: "chat", charts: [], timers: [], ws: null, map: null };
+const S = { token: localStorage.getItem("wom_token"), user: null, farm: null, farms: [], view: "chat", charts: [], timers: [], ws: null, map: null, thread: null };
 const LVL = { 0: "正常", 1: "一级预警", 2: "二级预警", 3: "三级预警" };
 const fmt = (v, d = 1) => v == null || isNaN(v) ? "—" : (+v).toFixed(d);
 const pct = v => v == null ? "—" : (v * 100).toFixed(1) + "%";
@@ -111,7 +111,9 @@ async function ask(text, extra = {}) {
   const b = addMsg("", `<div class="steps" id="steps"></div><div class="md" id="ans"></div><div class="meta" id="meta"></div>`);
   const steps = $("#steps", b), ans = $("#ans", b), meta = $("#meta", b); let acc = "", taskId = null;
   try {
-    const r = await post("/agent/tasks", { query: text, kind: "auto", farm: S.farm, ...extra }); taskId = r.task_id;
+    // 会话记忆：同一页面里的连续提问串成一个 thread，省略主语的追问才知道「它」指谁
+    if (!S.thread) S.thread = "web-" + (crypto.randomUUID ? crypto.randomUUID().slice(0, 12) : Date.now().toString(36));
+    const r = await post("/agent/tasks", { query: text, kind: "auto", farm: S.farm, thread_id: S.thread, ...extra }); taskId = r.task_id;
     const resp = await fetch(r.stream + "?access_token=" + S.token); const rd = resp.body.getReader(); const dec = new TextDecoder(); let buf = "";
     while (true) {
       const { value, done } = await rd.read(); if (done) break; buf += dec.decode(value, { stream: true });
@@ -131,7 +133,8 @@ function stepHtml(ev) {
   switch (ev.type) {
     case "input_guard": return p.injection_hits?.length ? `<div class="st deny">🛡️ 输入护栏：命中疑似提示注入 ${esc(p.injection_hits.join("；"))}</div>` : (p.findings?.length ? `<div class="st">🛡️ 输入护栏：${esc(p.findings.map(f => f.title).join("；"))}</div>` : `<div class="st">🛡️ 输入护栏通过</div>`);
     case "output_guard": return `<div class="st ${p.verdict === "remediated" ? "deny" : ""}">🛡️ 输出护栏：${esc((p.findings || []).map(f => f.title).join("；"))}</div>`;
-    case "perceive": return ev.agent === "orchestrator" && p.intent ? `<div class="st"><b>总控</b> 意图=${esc(p.intent)}（${p.by}）${p.assets?.length ? " 设备=" + esc(p.assets.join(",")) : ""}${p.fault_key ? " 故障=" + esc(p.fault_key) : ""}</div>` : "";
+    case "perceive": return ev.agent === "orchestrator" && p.intent ? `<div class="st"><b>总控</b> 意图=${esc(p.intent)}（${p.by}）${p.assets?.length ? " 设备=" + esc(p.assets.join(",")) : ""}${p.fault_key ? " 故障=" + esc(p.fault_key) : ""}${p.memory?.inherited?.length ? ` <span class="tag">记忆继承 ${esc(p.memory.inherited.join("、"))}</span>` : ""}</div>` : "";
+    case "perception_corrected": return `<div class="st"><span class="tag warn">记忆更正</span> ${esc((p.corrections || []).map(c => `${c.field}: ${JSON.stringify(c.old)} → ${JSON.stringify(c.new)}`).join("；"))} <span class="mute">（覆盖而非叠加）</span></div>`;
     case "dispatch": return `<div class="st"><b>总控</b> → 调度 ${AGENT[p.to] || p.to} Agent</div>`;
     case "plan": return `<div class="st"><b>${a}</b> 规划：${esc((p.steps || []).join(" → "))}</div>`;
     case "tool_call": return `<div class="st ${p.ok ? "" : "err"}">🔧 <b>${a}</b> 调用 <code>${esc(p.tool)}</code> ${p.ok ? "✓" : "✗ " + esc(p.error || "")} <span class="mute">${p.ms}ms</span></div>`;

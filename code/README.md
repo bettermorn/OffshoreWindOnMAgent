@@ -55,6 +55,8 @@ code/
 │   ├── services/reasoning_view.py   # D06 规则一致性/先验平滑 + D08 SDQ + D10 三路召回/忠实度
 │   ├── services/patterns_view.py    # 四个本体设计模式的"问题→建模→代码→实时验证"
 │   ├── services/storage_view.py     # D05 存储查询与映射：四种查询形式、OPTIONAL 语义、两套 IRI、映射覆盖率
+│   ├── services/invariants.py       # D03 shapes.ttl 业务形状的写入门禁（先验区间/措施依据/故障原因/规程版本）
+│   ├── services/extract_eval.py     # D09 抽取质量：字段级 P/R/F1（rule 基线与 llm 生产路径可对比）
 │   └── api/                         # FastAPI: REST + SSE + WebSocket（app.py）；本体接口（ontology_api.py）；护栏接口（guardrails_api.py）
 ├── web/                             # 单页前端（无需构建）
 ├── ontology/                        # 赛道 A 本体示范：OWL 2 / SHACL / SPARQL（见下文）
@@ -146,9 +148,27 @@ code/
 | --- | --- |
 | `TaskRunner.__init__` | `self.state: dict[str, Any] = {}` 是任务执行期间的工作记忆，各 Agent 的中间结果都写在这里，如 `run_agent()` 里的 `self.state[f"{agent.name}.{fn}"] = res`、`perceive()` 里存入感知结果 |
 | `TaskRunner.checkpoint()` | 每完成一个节点把 `self.state` 快照写入 `agent_checkpoints`；超过 200 KB 时只保留键与摘要 |
-| `create_task()` | 把用户输入存进 `agent_tasks.state` 的 `input` 字段 |
+| `create_task()` | 把用户输入存进 `agent_tasks.state` 的 `input` 字段；`thread_id` 把多轮提问串成一段对话 |
 
-表结构见 `windom/schema.sql` 的 `agent_tasks.state` 与 `agent_checkpoints`。
+表结构见 `windom/schema.sql` 的 `agent_tasks.state`、`agent_tasks.thread_id` 与 `agent_checkpoints`。
+
+### 1b. 会话记忆（多轮）
+
+`TaskReq.thread_id` → `agent_tasks.thread_id` → `TaskRunner.memory`，三步：
+
+| 环节 | 实现 | 要点 |
+| --- | --- | --- |
+| 装载 | `load_thread_memory(thread_id)` | 取同会话最近 3 轮（`THREAD_TURNS`），排除 `Rejected`/`Failed`；`WaitingApproval` 也算有效一轮 |
+| 合并 | `merge_perception(current, previous)` | **本轮明确给出的覆盖上文，没提到的继承**。覆盖而非叠加是关键：「不是 3 号，是 WT-023」之后旧设备必须消失 |
+| 留痕 | `emit("perception_corrected", ...)` | 更正单独记事件（字段、旧值、新值），用户改口是可审计的语义动作，不是数据被悄悄覆盖 |
+
+配套的两处小改动，都是为了让记忆真的用得上：
+
+- `nlu.extract_assets()` 认「3 号风机」这类口语指称（→ `WT-003`），否则更正句里连旧值都取不到；
+- `RetrievalAgent.pattern_evidence()` 增加「故障链备件」分支：故障已确定且问题问及备件时，
+  沿 故障→原因→措施→备件 取证据——省略主语的追问（「它需要哪些备件？」）正走这条路。
+
+不传 `thread_id` 时是单轮任务，行为与改造前完全一致。跨用户续写会被拒（`create_task` 校验 `requester`）。
 
 ### 2. 知识级长期记忆
 
@@ -164,11 +184,12 @@ code/
 
 ### 已知缺口
 
-- **没有多轮对话记忆**：`api/app.py` 的 `TaskReq` 只有 `query`，无 session/history 字段，前端 `ask()` 也不回传历史。每次提问都是独立任务，聊天窗口里的上下文只存在于浏览器页面上。
 - **检查点只写不读**：代码中只有 `db.insert("agent_checkpoints", ...)`，没有任何读取；`/audit/traces` 只返回 step/node/时间，不返回 state。
 - **“以检查点恢复”实际是重跑**：`takeover(action="resume")` 删除事件后从原始输入重新执行；`TaskRunner.__init__` 不会从 `agent_checkpoints` 装载状态，`agent_tasks.state` 除创建时外从未更新，暂停再恢复会丢失已完成的中间步骤。
 
-最小改法：给 `create_task` 增加 `thread_id`；`TaskRunner.__init__` 从最近一条 `agent_checkpoints` 装载 `state`；`run()` 里把检查点结果与 `payload` 合并。
+> 多轮对话记忆已补齐（见上文「1b. 会话记忆」）。检查点恢复仍是重跑，属另一件事。
+
+最小改法：`TaskRunner.__init__` 从最近一条 `agent_checkpoints` 装载 `state`；`run()` 里把检查点结果与 `payload` 合并。
 
 ## 护栏（`guardrails.py`）
 

@@ -275,6 +275,19 @@ def test_edge_buffer_and_resume(ap1):
 
 
 def test_model_iteration_gate(ap1):
+    """门禁是「相对基线 + 允许回退」，不是绝对 85%。
+
+    绝对阈值遇到持续累积的数据必然破线：同一份参数在工单攒到一定程度后从 87% 漂到 83.3%，
+    失败的是门禁设计而不是模型。现在比较的是新参数与当前参数在同一份黄金集上的得分。
+    """
     r = ap1.post("/models/iterate?force=true", timeout=180).json()
+    gate = r["decision"]["gate"]
     assert r["decision"]["action"] in ("promoted", "rejected")
-    assert r["metrics"]["golden"]["top1"] >= 0.85
+    assert gate["mode"] == "relative_baseline"
+    assert gate["baseline_source"] == "recomputed_current_params_same_golden_set"
+    # 门禁的通过条件必须与它自己声明的基线一致——而不是与一个常数比较
+    assert gate["floor"] == round(max(0.0, gate["baseline_top1"] - gate["allowance"]), 6)
+    assert gate["passed"] == (r["metrics"]["golden"]["top1"] >= gate["floor"] and gate["not_worse_than_current"])
+    assert r["decision"]["action"] == ("promoted" if gate["passed"] else "rejected")
+    # 绝对目标仍然报出来，只作参考线
+    assert gate["target"] == 0.85

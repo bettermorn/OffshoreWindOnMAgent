@@ -45,14 +45,24 @@ def normalize_asset(m: re.Match) -> str:
     return f"CAB-{n:02d}-{int(k or 1):02d}"
 
 
+# 「3 号风机」「12号机组」这类中文口语指称：现场口头报故障时几乎都这么说，
+# 而不是 WT-003。识别不出来，会话里"不是 3 号，是 WT-023"这种更正就没有旧值可覆盖。
+CN_TURBINE_RE = re.compile(r"(?<![0-9A-Za-z])(\d{1,3})\s*号\s*(?:风机|机组|涡轮机|机位)")
+
+
 def extract_assets(text: str) -> tuple[list[str], list[str]]:
     """返回(台账存在的设备, 台账不存在的编码)。"""
     found, missing = [], []
-    for m in ASSET_RE.finditer(text or ""):
-        code = normalize_asset(m)
+
+    def add(code: str) -> None:
         if code in found or code in missing:
-            continue
+            return
         (found if db.q1("SELECT 1 FROM assets WHERE code=%s", (code,)) else missing).append(code)
+
+    for m in ASSET_RE.finditer(text or ""):
+        add(normalize_asset(m))
+    for m in CN_TURBINE_RE.finditer(text or ""):
+        add(f"WT-{int(m.group(1)):03d}")
     return found, missing
 
 
@@ -107,6 +117,11 @@ def resolve_fault(text: str, comp: Optional[str] = None, use_llm: bool = False) 
 
 def classify_intent(text: str, has_asset: bool, use_llm: bool = True) -> dict:
     """规则优先；规则未决且文本较长时用 LLM 分类。返回 {'intent','by','strength'}"""
+    # 更正/澄清句（「不是 3 号，是 WT-023」）本身不是一次新的诊断请求，
+    # 它的作用是把上文的事实纠正过来。判成 diagnose 会立刻跑一遍诊断模型，
+    # 结果是一个没人问过的"设备健康结论"。
+    if CORRECTION_RX.search(text) and len(text) <= 24:
+        return {"intent": "qa", "by": "rule", "strength": "weak"}
     for name, rx in INTENT_RULES:
         if rx.search(text):
             if name == "stats" and has_asset and DIAG_WORDS.search(text) and not re.search(r"多少|几张|统计|数量|有哪些|列表|清单", text):
@@ -141,6 +156,8 @@ def classify_intent(text: str, has_asset: bool, use_llm: bool = True) -> dict:
 _QUAL_RX = re.compile(r"资质|证书|持证|谁能做|谁有资格")
 _ENV_RX = re.compile(r"浪高|风速|能见度|海况|出海窗口|作业窗口")
 _PART_RX = re.compile(r"备件|库存|SP-\d+", re.I)
+# 更正/澄清：否定前值并给出新值（「不是 3 号，是 WT-023」）
+CORRECTION_RX = re.compile(r"不是|不对|错了|改为|更正|而是|应当是|应该是")
 
 # 本体概念 -> (子图, 候选工具)
 CONCEPT_ROUTES: dict[str, tuple[str, list[str]]] = {

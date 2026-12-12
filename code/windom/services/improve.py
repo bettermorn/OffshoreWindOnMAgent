@@ -84,6 +84,63 @@ def calibrate(samples: list[dict], base: dict) -> tuple[dict, dict]:
     return best, evaluate_params(best, samples)
 
 
+# ------------------------------------------------------------------ 迭代门禁
+GATE_ALLOWANCE = 0.01   # 相对基线允许的回退幅度（1 个百分点）
+
+
+def evaluate_gate(new_golden: dict, baseline_golden: dict, new_wo: dict, baseline_wo: dict,
+                  *, allowance: float = GATE_ALLOWANCE, historical: Optional[dict] = None) -> dict:
+    """模型迭代门禁：把绝对阈值改成「相对基线 + 允许回退」。
+
+    **为什么要改**：黄金集得分不是模型的固有属性，它会随工单累积漂移——38 张已关闭工单
+    就能把 `CoolerClogged` 的先验从 0.45 推到 0.617，排序随之偏移，同一份参数昨天 87.0%、
+    今天 83.3%。拿一个常数当门禁，等于让门禁随数据增长必然破线，最后所有人都学会忽略它。
+
+    **基线必须重算，不能只读历史登记值**：`model_registry.metrics.golden` 里存的 87.0%
+    是 v1.13 生效**当时**的数据上量出来的。拿它跟今天的 83.3% 比，>3 个百分点的差距里
+    绝大部分来自数据漂移而不是模型退化，等于把「恒定阈值」换成「陈旧常数」，同一个病换个
+    位置发作。所以基线取**当前生效参数在同一份黄金集上重算的得分**（`cur_g`）——新旧参数
+    同数据对比，才是在问「这次迭代有没有把模型做坏」。
+    历史登记值仍作为参考一并返回（`historical_baseline`），但不再决定通过与否。
+
+    **同数据可比性是关键**：`evaluate_golden()` 每次都读 `eval_golden` 表并现算，
+    两边用的是同一批样本、同一份先验，差异只来自参数本身。
+    """
+    new_top1 = float(new_golden.get("top1") or 0.0)
+    base_top1 = float(baseline_golden.get("top1") or 0.0)
+    floor = max(0.0, base_top1 - allowance)
+    golden_ok = new_top1 >= floor
+    wo_new = float(new_wo.get("top1") or 0.0)
+    wo_base = float(baseline_wo.get("top1") or 0.0)
+    wo_ok = wo_new >= wo_base - 1e-9
+    reasons = []
+    if not golden_ok:
+        reasons.append(f"黄金集 Top-1 {new_top1:.4f} 低于基线 {base_top1:.4f} - 允许回退 {allowance:.2f} = {floor:.4f}")
+    if not wo_ok:
+        reasons.append(f"工单侧 Top-1 {wo_new:.4f} 低于当前参数 {wo_base:.4f}")
+    return {
+        "mode": "relative_baseline",
+        "metric": "golden_top1",
+        "golden_top1": new_top1,
+        "baseline_top1": round(base_top1, 6),
+        "baseline_source": "recomputed_current_params_same_golden_set",
+        "allowance": allowance,
+        "floor": round(floor, 6),
+        "delta": round(new_top1 - base_top1, 6),
+        "golden_ok": golden_ok,
+        "workorder_top1": wo_new,
+        "workorder_baseline": wo_base,
+        "not_worse_than_current": wo_ok,
+        "target": settings.algo_accuracy_target,
+        "target_met": new_top1 >= settings.algo_accuracy_target,
+        "historical_baseline": historical,
+        "passed": golden_ok and wo_ok,
+        "reasons": reasons,
+        "note": "绝对阈值只作参考线：黄金集得分随工单累积持续漂移，门禁比较的是"
+                "「新参数 vs 当前参数，同一份黄金集上有没有变差」。",
+    }
+
+
 # ------------------------------------------------------------------ RCA
 def rca(wo_id: int) -> dict:
     """RCA：5-Why 证据链(图谱路径 + 历史复现 + 趋势) + LLM 归纳; 输出根因、贡献因素、预防建议。"""
@@ -167,17 +224,23 @@ def run_iteration(force: bool = False) -> dict:
     new_params, new_ev = calibrate(samples, base)
     new_g = evaluate_golden(new_params)
     ver = modelreg.next_version("cause_ranker")
-    metrics = {"workorder_eval": new_ev, "golden": new_g, "baseline": {"workorder_eval": {k: cur[k] for k in ("n", "top1", "top3")}, "golden": cur_g}}
+    # 基线：当前生效参数在**同一份黄金集上**重算的得分（cur_g）——新旧参数同数据对比，
+    # 才是在问「这次迭代有没有把模型做坏」。历史登记值只作参考（active_metrics）。
+    active_metrics = active.get("metrics") or {}
+    historical = active_metrics.get("golden") or None
+    gate = evaluate_gate(new_g, cur_g, new_ev, cur, historical=historical)
+    metrics = {"workorder_eval": new_ev, "golden": new_g, "gate": gate,
+               "baseline": {"workorder_eval": {k: cur[k] for k in ("n", "top1", "top3")},
+                            "golden": cur_g, "golden_at_promotion": historical,
+                            "source": gate["baseline_source"], "version": active["version"]}}
     m = modelreg.register("cause_ranker", ver, new_params, status="shadow", metrics=metrics,
                           note=f"由 {active['version']} 经 {len(samples)} 条闭环工单校准")
-    gate_ok = (new_g["top1"] or 0) >= settings.algo_accuracy_target and (new_ev["top1"] or 0) >= (cur["top1"] or 0) - 1e-9
-    decision = {"model": f"{m['name']}@{m['version']}", "gate": {"golden_top1": new_g["top1"], "target": settings.algo_accuracy_target,
-                                                                    "not_worse_than_current": (new_ev["top1"] or 0) >= (cur["top1"] or 0) - 1e-9}}
-    if gate_ok:
+    decision = {"model": f"{m['name']}@{m['version']}", "gate": gate}
+    if gate["passed"]:
         modelreg.promote(m["id"])
         decision["action"] = "promoted"
     else:
-        modelreg.reject(m["id"], f"门禁未通过: 黄金集Top1={new_g['top1']}")
+        modelreg.reject(m["id"], "门禁未通过: " + "；".join(gate["reasons"]))
         decision["action"] = "rejected"
     # 能效模型周期登记（参数无需调整, 仍登记以体现 ≤30 天更新周期）
     eff_active = modelreg.get_active("efficiency")

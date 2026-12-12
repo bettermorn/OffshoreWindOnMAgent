@@ -20,7 +20,7 @@ from .. import db, llm, security
 from ..config import settings
 from ..db import J
 from ..ontology import COMP_NAME, FAULTS
-from . import documents, kg, terms
+from . import documents, invariants, kg, terms
 
 EXTRACT_MODEL_TAG = "deepseek-chat@windom-extract-v1"
 
@@ -252,11 +252,25 @@ def _scoped_cause(text: str, fault_key: Optional[str]) -> dict:
 # ------------------------------------------------------------------ 入图
 def activate(cand: dict, reviewer: str, *, auto: bool = False) -> dict:
     """将通过校验/审核的候选写入知识图谱：Case(案例) ──on_component/ root_cause/ adopted/ cites── …，
-    并更新 Fault→Cause 频率(同类故障复现)；新原因创建为新的 Cause 节点(新故障模式)。"""
+    并更新 Fault→Cause 频率(同类故障复现)；新原因创建为新的 Cause 节点(新故障模式)。
+
+    落库前过一遍 `shapes.ttl` 的业务不变量（`services/invariants.py`）：故障须有原因、
+    措施须有规程依据、先验须在 (0,1]。任一不满足都抛 `OntologyViolation`，
+    因为整个写入包在同一个事务里，已写的部分会随之回滚——不会留下"半个案例"。
+    """
     norm = cand["payload"]
     fault_key = norm["fault"]["std_key"]
     f_ent = kg.get_entity("Fault", fault_key)
     comp_ent = kg.get_entity("Component", norm["component_code"])
+    if not f_ent:
+        raise invariants.OntologyViolation(f"故障 {fault_key} 不在图谱中，无法建立案例")
+    if not comp_ent:
+        raise invariants.OntologyViolation(f"部件 {norm.get('component_code')} 不在图谱中，无法建立案例")
+    # 落库前先判一次：故障必须已有可用的可能原因，否则这条案例挂上去也解释不了任何东西
+    invariants.assert_fault_has_cause(f_ent["id"])
+    # 措施须有规程依据：待写入的措施在写 adopted 之前就得能追溯到规程
+    action_ids = [a["id"] for a in (kg.get_entity("Action", ak) for ak in norm["action_keys"]) if a]
+    invariants.assert_action_cited(action_ids)
     src_t, src_id, loc = cand["source_type"] or "document", cand["source_id"] or f"CAND-{cand['id']}", cand["source_locator"]
     with db.tx():
         case_key = f"CASE-{src_id}-{cand['id']}"

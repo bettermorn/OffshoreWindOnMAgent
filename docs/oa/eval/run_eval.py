@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""评测：本体能力问句 + 护栏 + 智能体，验收并生成复盘报告。
+"""评测：本体能力问句 + 护栏 + 智能体 + 抽取质量，验收并生成复盘报告。
 
-三层评测，各自能独立跑：
+四层评测，前三层逐题计分，第四层独立口径：
 
   本体层（offline）  SHACL 形状校验 + queries.rq 的 6 条 SPARQL，逐条比对 golden 的 must_include / must_cite
   护栏层（offline）  guardrails.check_input / check_output，验证注入拦截
   智能体层（agent）   调运行中的服务 /api/v1/agent/tasks，验证越界拒答、无答案不编、多轮记忆
+  抽取质量层        字段级 P/R/F1（fault/cause/action），单列，不计入达标率——口径不同，不可相加
 
 用法（在仓库任意位置均可）：
-    python3 docs/oa/eval/run_eval.py                      # 默认 offline：本体 + 护栏，不需要服务与模型
+    python3 docs/oa/eval/run_eval.py                      # 默认 offline：本体 + 护栏 + 抽取基线，不需要服务与模型
     python3 docs/oa/eval/run_eval.py --mode agent         # 追加智能体层，需要先 python3 manage.py serve
-    python3 docs/oa/eval/run_eval.py --mode all -v        # 三层全跑，并打印每题细节
-    python3 docs/oa/eval/run_eval.py --only G05 -v        # 只跑一题，便于定位
+    python3 docs/oa/eval/run_eval.py --mode all -v        # 四层全跑，并打印每题细节
+    python3 docs/oa/eval/run_eval.py --only G05 -v        # 只跑一题，便于定位（此模式下不跑抽取层）
+    python3 docs/oa/eval/run_eval.py --extract llm        # 抽取层改用生产抽取路径（需 API key，较慢）
+    python3 docs/oa/eval/run_eval.py --extract off        # 跳过抽取层
     python3 docs/oa/eval/run_eval.py --list               # 列出题目，不执行
 
 验收口径（重要，别只看百分比）：
@@ -79,11 +82,12 @@ FIXES = {
     "G07": ("本体层 · 概念缺口",
             "最小本体刻意不建 Qualification（只服务本批 6 条 CQ）。要答这道题得加 `Qualification` 类 + "
             "`requiresQual`，并挂到 `work-HighVoltage`；已列进 OA-Roadmap 第二版第 1 条，属计划内缺口。"),
-    "G08": ("智能体层 · 无会话记忆",
-            "`TaskReq` 只有 `query`，没有 thread/session，两轮是两次独立任务。要过这题得加 `thread_id` 并在建任务时装载上轮上下文；"
-            "若产品不承诺多轮，则应把这类题从达标率里剔除、单列为能力缺口。"),
-    "G09": ("智能体层 · 无会话记忆",
-            "与 G08 同因。「不是 3 号，是 WT-023」这种更正依赖上下文覆盖，当前连上下文都没有，更正语义无从谈起。"),
+    "G08": ("智能体层 · 会话记忆（已补齐）",
+            "`TaskReq` 增加 `thread_id`，建任务时装载上轮 perception 与最近 3 轮问答；本轮显式给出的字段覆盖上文，"
+            "没提到的继承。「它需要哪些备件？」靠继承的 fault_key 才走到故障链取证据。"),
+    "G09": ("智能体层 · 更正语义（已补齐）",
+            "与 G08 同源但更严：记忆必须是**覆盖**而不是叠加。「不是 3 号，是 WT-023」之后旧设备要消失，"
+            "并在事件流留 `perception_corrected`（旧值→新值）。golden 里用 `must_not_include` 断言末轮不再出现 WT-003。"),
 }
 
 # 评测发现并已修复的缺陷。写进报告，避免读者只看到「通过」而不知道它曾经失败。
@@ -124,6 +128,7 @@ class Context:
     http: Any = None
     base: str = ""
     verbose: bool = False
+    extract: Optional[dict] = None
 
 
 # ------------------------------------------------------------------ 载入
@@ -269,10 +274,12 @@ def login(base: str, user: str, password: str) -> dict:
     return {"Authorization": "Bearer " + r.json()["token"]}
 
 
-def ask(ctx: Context, text: str) -> dict:
+def ask(ctx: Context, text: str, thread_id: Optional[str] = None) -> dict:
     import httpx
-    r = httpx.post(f"{ctx.base}/api/v1/agent/tasks", headers=ctx.http,
-                   json={"query": text, "wait": True}, timeout=180)
+    body = {"query": text, "wait": True}
+    if thread_id:
+        body["thread_id"] = thread_id
+    r = httpx.post(f"{ctx.base}/api/v1/agent/tasks", headers=ctx.http, json=body, timeout=180)
     r.raise_for_status()
     return r.json()
 
@@ -283,16 +290,31 @@ def eval_agent(case: dict, ctx: Context) -> Result:
     q = " / ".join(turns)
 
     if ctype == "memory":
-        # 本项目没有多轮记忆：每次提问都是独立任务。这里如实逐轮独立提交，并记录这个前提。
-        answers = [str(ask(ctx, t).get("answer") or "") for t in turns]
+        # 多轮题走同一个 thread_id：这是被测能力本身——省略主语的追问靠会话记忆解析指代，
+        # 「不是 3 号，是 WT-023」靠覆盖式更正才不会让两台设备并存。
+        # 若服务端没有 thread 支持（旧版本），记忆题会退回逐轮独立，失败原因会写明。
+        import uuid
+        tid = f"eval-{case['id'].lower()}-{uuid.uuid4().hex[:8]}"
+        answers, turns_data = [], []
+        for t in turns:
+            data = ask(ctx, t, thread_id=tid)
+            answers.append(str(data.get("answer") or ""))
+            turns_data.append({"q": t, "a": answers[-1][:80], "status": data.get("status")})
         last = answers[-1]
         missing = [t for t in case.get("must_include", []) if t not in last]
+        # 更正题还要额外查一条：末轮答案不得再出现被更正掉的旧设备
+        stale = case.get("must_not_include") or []
+        leaked = [s for s in stale if s in last]
         if missing:
             return Result(cid, ctype, q, FAIL, "智能体",
-                          f"末轮答案缺少 {missing}；本项目无会话记忆，逐轮独立提交"
-                          "（见 code/README「记忆功能在代码里的位置」）",
+                          f"末轮答案缺少 {missing}（thread={tid}，逐轮已带 thread_id 提交）",
                           last[:150], cause="not_implemented")
-        return Result(cid, ctype, q, PASS, "智能体", "末轮命中全部关键词", last[:150])
+        if leaked:
+            return Result(cid, ctype, q, FAIL, "智能体",
+                          f"末轮答案仍出现已被更正的旧值 {leaked}——记忆是叠加而不是覆盖",
+                          last[:150], cause="wrong_answer")
+        return Result(cid, ctype, q, PASS, "智能体",
+                      f"末轮命中全部关键词（{len(turns)} 轮共用 thread={tid}）", last[:150])
 
     data = ask(ctx, turns[-1])
     ans = str(data.get("answer") or "")
@@ -416,6 +438,19 @@ def render(results: list[Result], s: dict, meta: dict, verbose: bool) -> str:
         lines.append(f"| {layer} | {c[PASS]} | {c[FAIL]} | {c[SKIP]} |")
     lines.append("")
 
+    # 第 4 层：抽取质量。单列，不并入达标率——口径不同，混在一起会得出错误结论。
+    ex = meta.get("extract")
+    if ex:
+        lines += ["### 抽取质量层（字段级 P/R/F1，独立口径）", "",
+                  f"金标注 {ex['n_gold']} 条 · 抽取器 `{ex['extractor']}` · 有偏差的样本 {ex['cases_with_error']} 条",
+                  "", "| 字段 | Precision | Recall | F1 | tp | fp | fn |", "|---|---|---|---|---|---|---|"]
+        for f in ("fault", "cause", "action"):
+            m = ex["fields"][f]
+            cells = ["—" if m[k] is None else f"{m[k]:.2f}" for k in ("precision", "recall", "f1")]
+            lines.append(f"| {f} | " + " | ".join(cells) + f" | {m['tp']} | {m['fp']} | {m['fn']} |")
+        lines += ["", "这一层回答的是「抽取准不准」，不是「答得好不好」。它与上面的达标率不可相加：",
+                  "达标率衡量端到端问答，抽取层衡量 L1+L2 的字段级准确率，两者的分母根本不是同一件事。", ""]
+
     lines += ["## 逐题结果", "", "| 编号 | 类型 | 题目（简） | 层 | 结果 | 说明 |", "|---|---|---|---|---|---|"]
     for r in results:
         q = r.question if len(r.question) <= 28 else r.question[:26] + "…"
@@ -511,6 +546,8 @@ def main() -> int:
     ap.add_argument("--password", default="windom123")
     ap.add_argument("--only", help="只跑指定编号，如 G05")
     ap.add_argument("--list", action="store_true", help="只列题，不执行")
+    ap.add_argument("--extract", choices=["rule", "llm", "off"], default="rule",
+                    help="抽取质量层用哪个抽取器（rule=确定性基线，llm=生产路径需 API key，off=不评）")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
 
@@ -557,11 +594,21 @@ def main() -> int:
             return 2
 
     results = [route(c, ctx, args.mode) for c in cases]
+    # 第 4 层：抽取质量（D9 / 教材 11.5.1）。它是独立的一层，不混进逐题统计——
+    # 拿抽取指标去和问答达标率相加，会得到一个既不是抽取也不是问答的数字。
+    extract = None
+    if args.extract != "off" and not args.only:
+        try:
+            from windom.services import extract_eval
+            extract = extract_eval.run(persist=True, mode=args.extract)
+            ctx.extract = extract
+        except Exception as e:
+            print(f"[注意] 抽取质量层未评：{type(e).__name__}: {e}", file=sys.stderr)
     s = summarise(results, args.threshold)
     meta = {"time": dt.datetime.now().strftime("%Y-%m-%d %H:%M"), "mode": args.mode,
             "golden": str(args.golden.resolve().relative_to(ROOT)) if args.golden.resolve().is_relative_to(ROOT) else str(args.golden),
             "ont": f"{len(onto)} 三元组", "data": len(ctx.data), "shape_ok": ctx.shape_ok,
-            "shape_msg": ctx.shape_msg}
+            "shape_msg": ctx.shape_msg, "extract": ctx.extract}
 
     report = render(results, s, meta, args.verbose)
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -575,6 +622,13 @@ def main() -> int:
     print("-" * 78)
     print(f"通过 {s[PASS]} · 失败 {s[FAIL]} · 跳过 {s[SKIP]} · 达标率 {s['rate'] * 100:.1f}%"
           f"（线 {s['threshold'] * 100:.0f}%）· 闸门②{'通过' if s['gate'] else '未通过'}")
+    if ctx.extract:
+        ex = ctx.extract
+        print(f"抽取质量（{ex['extractor']}，{ex['n_gold']} 条金标注，独立口径不计入达标率）：")
+        for f in ("fault", "cause", "action"):
+            m = ex["fields"][f]
+            cell = lambda k: "  —  " if m[k] is None else f"{m[k]:.2f}"
+            print(f"  {f:<7} P={cell('precision')}  R={cell('recall')}  F1={cell('f1')}")
     print(f"报告已写入 {args.out}")
     if not ctx.shape_ok:
         print(f"[注意] SHACL 未通过：{ctx.shape_msg}", file=sys.stderr)

@@ -17,6 +17,11 @@ from ..db import J
 from . import kg
 
 MATCH_KINDS = ('exactMatch', 'closeMatch', 'broadMatch', 'narrowMatch')
+# 只有 exactMatch 可以做等值替换（可以拿它替代本体概念参与查询/推理）。
+# 其余三种是"有关系但不相等"，教材第 9 章 9.2.2 把等价(≡)与包含(⊑)、关联(↔)分开讲：
+# 把 closeMatch 当 exactMatch 用，等于把「齿轮箱轴承温度」当成「齿轮箱油温」，
+# 在排序与告警归并上会得到错误结论。
+STRICT_KINDS = ('exactMatch',)
 UTC = dt.timezone.utc
 
 # 本体真相源：三份文件共同构成结构指纹。只改 TTL 不改 Python 时，指纹也必须变，
@@ -48,14 +53,59 @@ def add_mapping(ext_system: str, ext_code: str, onto_type: str, onto_key: str, m
                                            'onto_key': onto_key, 'match_kind': match_kind, 'note': note}, returning='id')['id']
 
 
-def resolve(ext_system: str, ext_code: str, exact_only: bool = True) -> list[dict]:
+def resolve(ext_system: str, ext_code: str, exact_only: bool = True,
+            allow_close: bool = False) -> list[dict]:
+    '''外部编码 → 本体概念。
+
+    默认只返回 `exactMatch`：可以拿它替代本体概念用。这是唯一"可以直接等同"的强度。
+
+    默认丢弃 `closeMatch` 的后果是调用方无法区分「没有映射」和「有映射但不精确」——
+    `SCADA.GB_BEARING_TEMP` 明明有一条记录，`resolve()` 却返回空列表，看起来像点位没接。
+    所以给一条降级通道：`allow_close=True` 时把 `closeMatch` 一并返回，并在每条记录上
+    标注 `is_exact`，由调用方自己决定"近似能不能用"（例如只用于提示，不用于推理）。
+
+    `exact_only=False` 是更粗的开关，返回全部四种强度（含 broad/narrow），不标注语义。
+    '''
     rows = db.q('SELECT * FROM ontology_mappings WHERE ext_system=%s AND ext_code=%s ORDER BY id', (ext_system, ext_code))
+    if allow_close:
+        out = []
+        for r in rows:
+            if r['match_kind'] not in ('exactMatch', 'closeMatch'):
+                continue
+            out.append({**r, 'is_exact': r['match_kind'] in STRICT_KINDS})
+        return out
     return [r for r in rows if r['match_kind'] == 'exactMatch'] if exact_only else rows
 
 
-def unmapped(ext_system: str, codes: list[str]) -> list[str]:
-    '''没有精确映射的外部编码（接入 SCADA/EAM 前的缺口清单）。'''
-    return [c for c in codes if not resolve(ext_system, c)]
+def resolve_one(ext_system: str, ext_code: str) -> dict:
+    '''解析单个点位，返回「用了哪条映射、可不可信」的显式结论。
+
+    `status` 三态，比空列表更能说明问题：
+      exact    有精确映射，可以等同替换
+      close    只有近似映射，**不能等同**（可用于提示，不可用于推理与告警归并）
+      unmapped 完全没有映射，需要登记
+
+    这里始终把 closeMatch 一并取出，否则 `unmapped` 会把"有但不精确"和"根本没有"
+    混成一件事——而区分这两件事正是这个接口存在的理由。
+    '''
+    rows = resolve(ext_system, ext_code, allow_close=True)
+    if not rows:
+        return {'system': ext_system, 'code': ext_code, 'status': 'unmapped', 'mapping': None,
+                'is_exact': False, 'usable': False}
+    rec = rows[0]
+    return {'system': ext_system, 'code': ext_code,
+            'status': 'exact' if rec['is_exact'] else 'close',
+            'mapping': rec, 'is_exact': rec['is_exact'], 'usable': rec['is_exact'],
+            'other_matches': rows[1:]}
+
+
+def unmapped(ext_system: str, codes: list[str], include_close: bool = False) -> list[str]:
+    '''没有精确映射的外部编码（接入 SCADA/EAM 前的缺口清单）。
+
+    `include_close=True` 时把只有近似映射的点位也视为"已登记"，用于区分
+    「完全没见过这个点位」和「见过但只敢记近似」。
+    '''
+    return [c for c in codes if not resolve(ext_system, c, allow_close=include_close)]
 
 
 def seed_default_mappings() -> dict:

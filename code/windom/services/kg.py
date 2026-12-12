@@ -10,13 +10,16 @@ from typing import Any, Iterable, Optional
 from .. import db
 from ..db import J
 from ..ontology import check_relation
+from . import invariants
 
 ACTIVE = "(r.status='active' AND (r.valid_to IS NULL OR r.valid_to > now()))"
 
 
 # ----------------------------------------------------------------------------- 写入
-class OntologyViolation(ValueError):
-    """关系的类型不符合本体声明(刚性约束冲突)。"""
+# OntologyViolation 同时覆盖两类刚性约束：关系的起止类型（本模块 _validate）
+# 与 shapes.ttl 的业务不变量（services/invariants.py）。两者对调用方是同一件事：
+# 这条知识不符合本体声明，不许入图。
+OntologyViolation = invariants.OntologyViolation
 
 
 def _validate(triples: list[tuple[int, str, int]]) -> None:
@@ -42,6 +45,8 @@ def conflict_rate() -> float:
 
 
 def upsert_entity(etype: str, key: str, name: str, props: dict | None = None, status: str = "active") -> int:
+    if etype == "Document":
+        invariants.assert_document_version(key, props)
     row = db.q1(
         """INSERT INTO kg_entities(type,key,name,props,status) VALUES (%s,%s,%s,%s,%s)
            ON CONFLICT (type,key) DO UPDATE SET name=EXCLUDED.name,
@@ -78,8 +83,9 @@ def add_relation(src: int, rel: str, dst: int, *, props: dict | None = None, sou
                  extract_model: str | None = None, reviewer: str | None = None, confidence: float = 1.0,
                  status: str = "active", valid_from: Optional[dt.datetime] = None,
                  valid_to: Optional[dt.datetime] = None) -> int:
-    """同一(src,rel,dst)已有有效关系则复用并合并属性，避免重复入图。写入前按本体校验起点/终点类型。"""
+    """同一(src,rel,dst)已有有效关系则复用并合并属性，避免重复入图。写入前按本体校验起点/终点类型与业务不变量。"""
     _validate([(src, rel, dst)])
+    invariants.check_relation_props(rel, props)
     ex = db.q1("""SELECT id FROM kg_relations WHERE src=%s AND rel=%s AND dst=%s AND status<>'deprecated'
                   AND valid_to IS NULL LIMIT 1""", (src, rel, dst))
     if ex:
@@ -101,6 +107,9 @@ def bulk_relations(rows: Iterable[tuple]) -> int:
     now = dt.datetime.now(dt.timezone.utc)
     rows = list(rows)
     _validate([(r[0], r[1], r[2]) for r in rows])
+    # 批量路径同样过业务不变量：整批先全部检查，再一次性写入，避免半批入库
+    for r in rows:
+        invariants.check_relation_props(r[1], r[3])
     data = []
     for r in rows:
         s, rel, d, p, st, si, sl, v = r[:8]

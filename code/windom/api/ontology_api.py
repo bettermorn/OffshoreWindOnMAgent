@@ -257,11 +257,31 @@ def sync(p: security.Principal = Depends(need_l3)):
 # ------------------------------------------------------------------ 6 对齐 / 血缘 / 版本
 @router.get("/mappings")
 def mappings(ext_system: Optional[str] = None, unmapped: Optional[str] = None, p: security.Principal = Depends(current)):
+    """映射表与缺口清单。
+
+    **语义约定**：`match_kind` 只有 `exactMatch` 可以做等值替换；`closeMatch` 及
+    `broadMatch`/`narrowMatch` 只是"有关系但不相等"，仅供人看与提示，不参与解析。
+    要看某个外部编码到底解析成什么，用 `/mappings/resolve`，它会明说 `exact`/`close`/`unmapped`。
+    """
     rows = db.q("SELECT * FROM ontology_mappings WHERE (%s::text IS NULL OR ext_system=%s) ORDER BY ext_system, ext_code", (ext_system, ext_system))
-    out: dict = {"items": rows, "total": len(rows)}
+    out: dict = {"items": rows, "total": len(rows),
+                 "match_semantics": {"exactMatch": "可等同替换，参与解析与推理",
+                                     "closeMatch": "近似，仅供人看与提示，不参与解析",
+                                     "broadMatch": "上位概念，不可等同",
+                                     "narrowMatch": "下位概念，不可等同"}}
     if unmapped and ext_system:
         out["unmapped"] = gov.unmapped(ext_system, [c.strip() for c in unmapped.split(",") if c.strip()])
     return J(out)
+
+
+@router.get("/mappings/resolve")
+def resolve_mapping(system: str, code: str, p: security.Principal = Depends(current)):
+    """解析一个外部编码，显式区分「精确」「近似」「无映射」三种结论。
+
+    这条路由存在的理由：`resolve()` 默认丢掉 closeMatch，调用方只能看到空列表，
+    无法区分"点位没接"和"接了但只敢记近似"。返回里的 `usable` 直接告诉调用方能不能拿去算。
+    """
+    return J(gov.resolve_one(system, code))
 
 
 @router.post("/mappings/seed")

@@ -34,6 +34,32 @@ def test_alignment_mappings():
         g.add_mapping('SCADA', 'X', 'SensorType', 'gearbox_oil_temp', 'sameAs')
 
 
+def test_close_match_degraded_channel():
+    """D7：closeMatch 默认丢弃会丢失「有但不精确」这一事实，降级通道要能取到并标注。"""
+    g.seed_default_mappings()
+    # 默认行为不变（向后兼容）
+    assert g.resolve('SCADA', 'SCADA.GB_BEARING_TEMP') == []
+    # allow_close=True 能取到记录，且明确标注非精确
+    rows = g.resolve('SCADA', 'SCADA.GB_BEARING_TEMP', allow_close=True)
+    assert len(rows) == 1 and rows[0]['is_exact'] is False and rows[0]['match_kind'] == 'closeMatch'
+    exact = g.resolve('SCADA', 'SCADA.GEARBOX_OIL_TEMP', allow_close=True)
+    assert exact[0]['is_exact'] is True
+
+
+def test_resolve_one_distinguishes_three_states():
+    """三态必须可区分：精确 / 近似 / 无映射。把近似报成无映射等于信息丢失。"""
+    g.seed_default_mappings()
+    assert g.resolve_one('SCADA', 'SCADA.GEARBOX_OIL_TEMP')['status'] == 'exact'
+    close = g.resolve_one('SCADA', 'SCADA.GB_BEARING_TEMP')
+    assert close['status'] == 'close' and close['usable'] is False
+    assert close['mapping']['onto_key'] == 'gearbox_oil_temp'   # 记录本身还在，只是不可等同
+    assert g.resolve_one('SCADA', 'SCADA.NO_SUCH_POINT')['status'] == 'unmapped'
+    # unmapped 的两种口径：默认只认精确；include_close 时近似也算已登记
+    codes = ['SCADA.GEARBOX_OIL_TEMP', 'SCADA.GB_BEARING_TEMP', 'SCADA.UNKNOWN_POINT']
+    assert g.unmapped('SCADA', codes) == ['SCADA.GB_BEARING_TEMP', 'SCADA.UNKNOWN_POINT']
+    assert g.unmapped('SCADA', codes, include_close=True) == ['SCADA.UNKNOWN_POINT']
+
+
 def test_prov_export():
     rid = db.q1("SELECT id FROM kg_relations WHERE rel='possible_cause' AND source_id IS NOT NULL LIMIT 1")['id']
     n = g.prov_of_relation(rid)

@@ -8,7 +8,7 @@
 - `orchestrator.py` 头部写明职责：意图识别 → 任务拆解 → 调度专业 Agent（串行/并行/条件路由/否决）→ 反思 → 汇总输出；总控不直接访问业务系统，只调用子 Agent。
 - 这一点在代码里有强制约束：`tools/defs.py` 第 512 行 `registry.grant("orchestrator", [])`，总控一个业务工具都没授权。工具注册表 `registry.call(agent, name, args, ctx)` 会检查"这个 Agent 有没有这个工具、用户的角色有没有权限、参数是否符合 Pydantic 模型、配额和熔断"，不在白名单就抛 `PermissionDenied` 并记审计。
 
-## 二、七个专业 Agent，各拿一份最小权限
+## 二、七个专业 Agent分别拥有一份最小权限
 
 | Agent          | 授权工具（tools/defs.py）                                                                                                | 主要职责                                                                            |
 | -------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- |
@@ -48,7 +48,7 @@ flowchart TD
 - 否决：`safety.review` 返回 `verdict=veto` 时，总控走 `Rejected`，带"安全 Agent 否决：……"的理由返回，后面的工单 Agent 根本不执行。
 - 人在回路：风险 L1/L2 生成工单后状态为 `WaitingApproval` 挂起，审批在工单中心完成，结果回写任务；L3 走双人确认加作业票号；L4 在总控反思阶段直接转人工并停止推理；人工还能 `takeover`（pause/cancel/resume/rollback），配额超限则安全熔断进 `HumanTakeover`。
 
-## 四、它们靠什么"协同"而不是各跑各的
+## 四、它们如何"协同"不是各跑各的
 
 - 同一个任务上下文：总控把 `TaskCtx`（task_id、trace_id、用户 Principal、风场 code、emit 回调、取消检查）传给每个 Agent 实例，工单号、告警 id、风场权限都从这份上下文里来。
 - 共享状态与检查点：`run_agent()` 每调一次子 Agent，就把结果写进 `self.state["{agent}.{fn}"]`，并 `checkpoint()` 落库到 `agent_checkpoints`，同时 `emit()` 一条 `dispatch` 和一条 `agent_done` 到 `agent_events`，前端能逐步回放。
